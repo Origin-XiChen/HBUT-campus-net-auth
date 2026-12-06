@@ -57,6 +57,8 @@ const FORBIDDEN_PREFIXES = [
 ];
 const FORBIDDEN_SUFFIXES = [".exe", ".bin", ".log", ".pid", ".pyc", ".spec"];
 
+// 注意：不扫描 IPv4。校园门户 `portal_host` 与 `nasip` 属基础设施地址，允许公开
+// （见 AGENTS.md §3.8 例外）；个人设备/主机地址由人工在 diff 里把关。
 const RE_MAC = /\b(?:[0-9A-Fa-f]{2}[-:]){5}[0-9A-Fa-f]{2}\b/g;
 const RE_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const RE_WIN_USER = /[A-Za-z]:[\\/]+Users[\\/]+[^\s"'<>]+/gi;
