@@ -15,7 +15,17 @@ public static class AppInfo
     public const string GitHubApiLatest =
         "https://api.github.com/repos/" + GitHubRepo + "/releases/latest";
 
-    public const int SingletonPort = 47667;
+    /// <summary>
+    /// 守护控制端口（单例）。默认 47667；测试/并行调试可用 CNA_SINGLETON_PORT 覆盖，
+    /// 这样守护级用例不必抢占真实端口，也不会和用户机器上正在跑的守护打架。
+    /// </summary>
+    public static int SingletonPort { get; internal set; } = ResolveSingletonPort();
+
+    private static int ResolveSingletonPort()
+    {
+        var env = Environment.GetEnvironmentVariable("CNA_SINGLETON_PORT");
+        return int.TryParse(env, out var port) && port >= 1024 && port <= 65535 ? port : 47667;
+    }
     public const string TaskName = "CampusNetAuth";
     public const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
 

@@ -21,13 +21,29 @@ internal sealed class FakePortal : IDisposable
     public int Port { get; }
     public List<string> Hits { get; } = new();
 
-    public FakePortal(Func<string, string, Reply?> route)
+    /// <summary>随机端口（最常用）。</summary>
+    public FakePortal(Func<string, string, Reply?> route) : this(0, route)
+    {
+    }
+
+    /// <summary>指定端口：用于"先关后开"的可达性切换（port=0 表示随机）。</summary>
+    public FakePortal(int port, Func<string, string, Reply?> route)
     {
         _route = route;
-        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener = new TcpListener(IPAddress.Loopback, port);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _ = Task.Run(AcceptLoop);
+    }
+
+    /// <summary>先占一个端口再关掉，得到"当前无人监听"的端口号。</summary>
+    public static int FreePort()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
     }
 
     private async Task AcceptLoop()

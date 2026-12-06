@@ -217,6 +217,8 @@ public static class Program
         Run("退避等待（探测提前结束）", BackoffTests.WaitEndsEarlyOnProbe);
         Run("退避等待（recheck=0 不空转）", BackoffTests.WaitWithZeroRecheckDoesNotSpin);
 
+        Run("守护循环（离线退避→恢复清零→探测无结论→STOP）", DaemonLoopTests.RecoversFromOfflineBackoff);
+
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
             ? $"===== 全部通过（{_passed} 项）====="
