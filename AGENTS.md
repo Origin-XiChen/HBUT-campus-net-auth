@@ -182,13 +182,13 @@ git grep -nE "\b[0-9]{10}\b" -- .      # 人工确认全是占位值/时间戳/�
 5. 打标签：`git tag -a V<版本> -m "..."` → `git push origin V<版本>`。
 6. 发布（草稿 → 上传 → 发布，避免大资产中断留下半成品）：
    ```bash
-   gh release create V<版本> --repo Origin-XiChen/campus-net-auth \
+   gh release create V<版本> --repo Origin-XiChen/HBUT-campus-net-auth \
      --title "CampusNetAuth V<版本>" --notes-file docs/releases/V<版本>.md --draft --verify-tag
-   gh release upload V<版本> --repo Origin-XiChen/campus-net-auth \
+   gh release upload V<版本> --repo Origin-XiChen/HBUT-campus-net-auth \
      CampusNetAuth-Installer.exe CampusNetAuth-win-Setup.exe \
      CampusNetAuth-<版本>-full.nupkg CampusNetAuth-<版本>-delta.nupkg \
      releases.win.json assets.win.json RELEASES
-   gh release edit V<版本> --repo Origin-XiChen/campus-net-auth --draft=false
+   gh release edit V<版本> --repo Origin-XiChen/HBUT-campus-net-auth --draft=false
    ```
    说明文档写：背景 / 修复或新增 / 分发与升级方式 / 验证 / 变更对比链接。
 7. 发布后：更新 §9 版本进度表；绿色/旧版用户只提示使用安装包；把 Release 链接补到

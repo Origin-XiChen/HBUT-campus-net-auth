@@ -10,7 +10,7 @@ public static class AppInfo
     // 1.0.0 起切安装版（Velopack）；预发布号用 SemVer2（-preview.N）
     public static string Version { get; } = ResolveVersion();
 
-    public const string GitHubRepo = "Origin-XiChen/campus-net-auth";
+    public const string GitHubRepo = "Origin-XiChen/HBUT-campus-net-auth";
     public const string GitHubReleasesUrl = "https://github.com/" + GitHubRepo + "/releases";
     public const string GitHubApiLatest =
         "https://api.github.com/repos/" + GitHubRepo + "/releases/latest";

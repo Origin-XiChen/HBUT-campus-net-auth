@@ -12,7 +12,7 @@
 
 发现安全问题（而非普通 bug）请通过以下渠道反馈：
 
-- **GitHub Issues**：<https://github.com/Origin-XiChen/campus-net-auth/issues>
+- **GitHub Issues**：<https://github.com/Origin-XiChen/HBUT-campus-net-auth/issues>
 - **Private vulnerability reporting**：仓库页面 → `Security` → `Report a vulnerability`（如已启用）。
 
 反馈时请尽量包含：

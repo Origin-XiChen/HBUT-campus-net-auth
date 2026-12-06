@@ -225,12 +225,12 @@ public static class UpdateMirrorTests
         var direct = UpdateMirrors.BuildAssetUrl(
             UpdateMirrors.Direct, "1.0.5", UpdateMirrors.AssetFileName("1.0.5"));
         Assert.Equal(
-            "https://github.com/Origin-XiChen/campus-net-auth/releases/download/V1.0.5/CampusNetAuth-1.0.5-full.nupkg",
+            "https://github.com/Origin-XiChen/HBUT-campus-net-auth/releases/download/V1.0.5/CampusNetAuth-1.0.5-full.nupkg",
             direct, "直连资产地址");
 
         var mirror = UpdateMirrors.Find("ghfast")!;
         Assert.Equal(
-            "https://ghfast.top/https://github.com/Origin-XiChen/campus-net-auth/releases/download/V1.0.4/CampusNetAuth-1.0.4-delta.nupkg",
+            "https://ghfast.top/https://github.com/Origin-XiChen/HBUT-campus-net-auth/releases/download/V1.0.4/CampusNetAuth-1.0.4-delta.nupkg",
             UpdateMirrors.BuildAssetUrl(mirror, "1.0.4", "CampusNetAuth-1.0.4-delta.nupkg"),
             "镜像资产地址");
     }

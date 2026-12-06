@@ -1943,7 +1943,7 @@ async function checkUpdate(btn){
 }
 async function openRelease(){
   const url = (lastSt && lastSt.update && lastSt.update.url)
-    || 'https://github.com/Origin-XiChen/campus-net-auth/releases';
+    || 'https://github.com/Origin-XiChen/HBUT-campus-net-auth/releases';
   try{
     const r = await post('/api/update/open', {});
     if (!(r && r.ok)) toast('打开失败，请手动访问：' + url, 5000);

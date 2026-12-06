@@ -1,8 +1,8 @@
 # 校园网无感认证 · CampusNetAuth
 
-![License](https://img.shields.io/github/license/Origin-XiChen/campus-net-auth?maxAge=300)
-![Release](https://img.shields.io/github/release/Origin-XiChen/campus-net-auth?maxAge=300)
-![Stars](https://img.shields.io/github/stars/Origin-XiChen/campus-net-auth?maxAge=300)
+![License](https://img.shields.io/github/license/Origin-XiChen/HBUT-campus-net-auth?maxAge=300)
+![Release](https://img.shields.io/github/release/Origin-XiChen/HBUT-campus-net-auth?maxAge=300)
+![Stars](https://img.shields.io/github/stars/Origin-XiChen/HBUT-campus-net-auth?maxAge=300)
 
 > **校园网自动认证征召**
 >
@@ -65,7 +65,7 @@
 
 ### 下载与安装
 
-1. 打开 [Releases](https://github.com/Origin-XiChen/campus-net-auth/releases/latest)，下载 `CampusNetAuth-Installer.exe`；
+1. 打开 [Releases](https://github.com/Origin-XiChen/HBUT-campus-net-auth/releases/latest)，下载 `CampusNetAuth-Installer.exe`；
 2. 双击运行：可自选安装位置，安装完成后可直接启动；安装与运行均**不需要管理员权限**（单用户安装）；
 3. 自动化部署可加无界面参数：`--silent --dir <路径> --no-launch`。
 
@@ -128,7 +128,7 @@
 ### 仓库结构（1.0.x 主线）
 
 ```
-campus-net-auth/
+HBUT-campus-net-auth/
 ├─ csharp/                  C# 主线：App（界面/守护/CLI 同一 exe）、Core、Setup（自绘安装引导器）、ui、tests
 ├─ docs/releases/           各版本发布说明（含 V1.0.3 及历史）
 ├─ campusnet.py 等          Python 0.6.x 历史实现与测试（保留参考/回退，不再是发布主线）
@@ -526,7 +526,7 @@ check_online() = False ?  ──否──→ 正常在线，进入常规周期
 ## 目录结构
 
 ```
-campus-net-auth/
+HBUT-campus-net-auth/
 ├─ CampusNetAuth.exe        主程序（单 exe，双击=界面 / daemon 参数=守护 / CLI 子命令）
 ├─ CampusNetAuthUninstall.exe  彻底卸载程序（约 20KB 的独立 exe，内置于主 exe，
 │                              首次打开界面自动释放到同目录；删不掉自己是 Windows 的硬规矩）

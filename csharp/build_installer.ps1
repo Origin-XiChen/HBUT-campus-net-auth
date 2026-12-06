@@ -7,7 +7,7 @@ param(
     [string]$Version = "",
     [switch]$NoDelta,
     [string]$Baseline = "",
-    [string]$RepoUrl = "https://github.com/Origin-XiChen/campus-net-auth"
+    [string]$RepoUrl = "https://github.com/Origin-XiChen/HBUT-campus-net-auth"
 )
 
 $ErrorActionPreference = "Stop"
