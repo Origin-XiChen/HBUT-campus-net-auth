@@ -135,22 +135,10 @@ public static class Daemon
 
         if (IsRunning())
         {
-            // STOP 不生效：按 pid 文件强杀（校验进程归属）
-            try
-            {
-                var pid = ReadPid();
-                if (pid > 0)
-                {
-                    var p = Process.GetProcessById(pid);
-                    var path = TryGetPath(p);
-                    if (path == null || path.Equals(AppInfo.ExePath, StringComparison.OrdinalIgnoreCase))
-                        p.Kill(entireProcessTree: true);
-                }
-            }
-            catch (Exception e)
-            {
-                Log.Debug("强制停止守护失败: {0}", e.Message);
-            }
+            // STOP 不生效：按 pid 文件强杀（归属校验见 KillDaemonByPid）
+            var (killed, reason) = KillDaemonByPid(ReadPid(), AppInfo.ExePath);
+            if (killed) Log.Info("STOP 未生效，已按 pid 强制结束守护");
+            else if (reason.Length > 0) Log.Debug("未强制结束进程：{0}", reason);
         }
 
         deadline = DateTime.UtcNow.AddSeconds(Math.Max(0, waitTimeout));
@@ -159,13 +147,58 @@ public static class Daemon
         return !IsRunning();
     }
 
-    private static string? TryGetPath(Process p)
+    /// <summary>
+    /// 按 pid 强杀守护（STOP 失效时的兜底）。**归属校验**：只结束 exe 路径与本程序一致的进程。
+    /// 路径读不到（权限不足 / 刚退出 / 受保护进程）一律按"不是我们的"处理——宁可留下残留进程，
+    /// 也不能因为 pid 被系统复用而误杀无关程序。
+    /// </summary>
+    public static (bool Killed, string Reason) KillDaemonByPid(
+        int pid, string ownExePath, Func<int, string?>? pathOf = null, Func<int, bool>? kill = null)
     {
-        try { return p.MainModule?.FileName; }
-        catch { return null; }
+        if (pid <= 0) return (false, "pid 文件为空或非法");
+        try
+        {
+            var path = pathOf != null ? pathOf(pid) : PathOf(pid);
+            if (path == null) return (false, "读不到进程路径（可能已退出或权限不足），不视为本程序");
+            if (!path.Equals(ownExePath, StringComparison.OrdinalIgnoreCase))
+                return (false, "进程路径不属于本程序：" + path);
+            var ok = kill != null ? kill(pid) : KillTree(pid);
+            return ok ? (true, "") : (false, "强制结束失败：pid=" + pid);
+        }
+        catch (Exception e)
+        {
+            return (false, "强制结束异常：" + e.GetType().Name);
+        }
     }
 
-    private static int ReadPid()
+    private static string? PathOf(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return p.MainModule?.FileName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool KillTree(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            p.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static int ReadPid()
     {
         try
         {
@@ -383,26 +416,18 @@ public static class Daemon
                     {
                         if (!client.PortalReachable())
                         {
-                            var wait = Math.Min(offlineInterval * Math.Min(failStreak + 1, 10), maxInterval);
+                            var wait = Backoff.ProbeWait(failStreak, offlineInterval, maxInterval);
                             if (failStreak == 0)
                                 Log.Info("未检测到校园网门户（不在 iHBUT 网络），守护静默等待，不会尝试认证");
                             else if (failStreak % 10 == 1)
                                 Log.Info("仍不在校园网：已连续 {0} 次探测不到门户，退避等待 {1}s", failStreak, wait);
                             failStreak++;
-                            var slept = 0.0;
-                            while (slept < wait)
-                            {
-                                var seg = Math.Min(recheckIv, wait - slept);
-                                var signal = Wait(listener, seg);
-                                if (signal == "STOP") return 0;
-                                if (signal == "CHECK") break;
-                                slept += seg;
-                                if (client.PortalReachable())
-                                {
-                                    Log.Info("检测到校园网门户，提前结束退避，立即重连");
-                                    break;
-                                }
-                            }
+                            var (exit, _) = Backoff.WaitWithSignals(wait, recheckIv,
+                                seg => Wait(listener, seg),
+                                () => client.PortalReachable());
+                            if (exit == Backoff.Exit.Stop) return 0;
+                            if (exit == Backoff.Exit.Probed)
+                                Log.Info("检测到校园网门户，提前结束退避，立即重连");
                             continue;
                         }
                         portalOk = true;
@@ -501,7 +526,7 @@ public static class Daemon
                     if (online == null)
                     {
                         portalOk = client.PortalReachable();
-                        var wait = Math.Min(offlineInterval * Math.Min(failStreak + 1, 10), maxInterval);
+                        var wait = Backoff.ProbeWait(failStreak, offlineInterval, maxInterval);
                         if (failStreak == 0)
                             Log.Info("公网探测无结论，{0}，等待重试…",
                                 portalOk ? "门户可达但页面不满足认证条件" : "校园网门户不可达");
@@ -509,20 +534,12 @@ public static class Daemon
                             Log.Info("公网探测仍无结论：已连续 {0} 次，退避等待 {1}s", failStreak, wait);
                         failStreak++;
 
-                        var slept = 0.0;
-                        while (slept < wait)
-                        {
-                            var seg = Math.Min(recheckIv, wait - slept);
-                            var signal = Wait(listener, seg);
-                            if (signal == "STOP") return 0;
-                            if (signal == "CHECK") break;
-                            slept += seg;
-                            if (client.CheckOnline().Online != null)
-                            {
-                                Log.Info("公网探测已有结果，提前结束复核，立即复核");
-                                break;
-                            }
-                        }
+                        var (exit, _) = Backoff.WaitWithSignals(wait, recheckIv,
+                            seg => Wait(listener, seg),
+                            () => client.CheckOnline().Online != null);
+                        if (exit == Backoff.Exit.Stop) return 0;
+                        if (exit == Backoff.Exit.Probed)
+                            Log.Info("公网探测已有结果，提前结束复核，立即复核");
                         continue;
                     }
 
@@ -646,7 +663,7 @@ public static class Daemon
                     var msg = res.GetString("message");
                     var hint = res.GetString("_hint");
                     var display = msg + (hint.Length > 0 ? $"（{hint}）" : "");
-                    var waitFail = Math.Min(retry * failStreak, maxInterval);
+                    var waitFail = Backoff.LoginWait(failStreak, retry, maxInterval);
                     Log.Error("登录失败: {0}{1} | 累计失败={2} | 下次重试={3}s",
                         msg, hint.Length > 0 ? $"（{hint}）" : "",
                         stats["login_fail"], waitFail);

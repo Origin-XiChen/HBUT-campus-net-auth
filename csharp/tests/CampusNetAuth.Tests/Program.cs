@@ -197,6 +197,26 @@ public static class Program
         Run("守护 VER 回执（乱回执）", DaemonProtocolTests.VerReplyGarbage);
         Run("守护 VER 回执（截断详情）", DaemonProtocolTests.VerReplyTruncatesDetail);
 
+        Run("守护强杀（本程序路径才杀）", DaemonKillTests.OwnPathIsKilled);
+        Run("守护强杀（无关进程不杀）", DaemonKillTests.ForeignPathIsIgnored);
+        Run("守护强杀（读不到路径不杀）", DaemonKillTests.UnknownPathIsIgnored);
+        Run("守护强杀（非法 pid 不动）", DaemonKillTests.InvalidPidDoesNothing);
+        Run("守护强杀（查询异常降级）", DaemonKillTests.PathLookupThrowsIsSafe);
+        Run("守护强杀（失败如实回报）", DaemonKillTests.KillFailureIsReported);
+        Run("守护强杀（真进程归属）", DaemonKillTests.RealProcessOwnership);
+        Run("守护 pid 文件解析（旧两行）", DaemonKillTests.PidFileParsing);
+
+        Run("退避（首轮不为 0）", BackoffTests.FirstProbeWaitIsPositive);
+        Run("退避（线性放大）", BackoffTests.ProbeWaitGrows);
+        Run("退避（10 轮封顶/不超过 max）", BackoffTests.ProbeWaitIsCapped);
+        Run("退避（负数输入）", BackoffTests.ProbeWaitHandlesNegativeStreak);
+        Run("退避（登录重试间隔）", BackoffTests.LoginWaitSemantics);
+        Run("退避等待（睡满并按 recheck 切片）", BackoffTests.WaitCompletes);
+        Run("退避等待（STOP 立即中断）", BackoffTests.WaitStops);
+        Run("退避等待（CHECK 立即中断）", BackoffTests.WaitChecks);
+        Run("退避等待（探测提前结束）", BackoffTests.WaitEndsEarlyOnProbe);
+        Run("退避等待（recheck=0 不空转）", BackoffTests.WaitWithZeroRecheckDoesNotSpin);
+
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
             ? $"===== 全部通过（{_passed} 项）====="
