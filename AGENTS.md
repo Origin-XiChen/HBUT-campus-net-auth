@@ -138,8 +138,11 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
   备用路径 / 无登录页返回 null）、凭据提交门槛、公钥 pinning 四个分支、代理守卫决策矩阵、
   守护 `VER` 回执解析。
 - **仍存在的缺口**：守护 `STOP` 失败时按 pid 强制终止的"进程归属校验"（需真起子进程）、
-  门户恢复退避的端到端节奏（现在只测了单轮决策）、Velopack 安装/升级/卸载 E2E
-  （要真安装器，只能在隔离目录手动跑）。
+  门户恢复退避的端到端节奏（现在只测了单轮决策）。
+- **安装/卸载 E2E 已覆盖**：`csharp/tests/e2e_install.ps1`（发版前手动跑）。它用独立
+  `packId=CampusNetAuthE2E` 打一个一次性安装包，装到 `%TEMP%` → 断言注册项/快捷方式/
+  无自启 → 静默卸载 → 断言清理干净，**真实安装全程不被触碰**。不要图省事直接对正式包跑
+  install/uninstall：同一 AppId 会改写真实安装的注册项与快捷方式。
 - **离线夹具**：`tests/CampusNetAuth.Tests/FakePortal.cs`（127.0.0.1 假门户，按路径返回预设
   响应）。加门户/登录相关用例时优先用它，不要打真实网络。
 
@@ -286,7 +289,8 @@ V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体
   红线不再新增。
 - **脱 Py 收尾（2026-12-06）**：Python 0.6.4 已归档到 `archive/python-0.6.4` 并从 `main` 删除
   （23 个 `.py`、15,145 行、245 项单测随之退出 CI）。C# 自检已从 26 项补到 56 项，覆盖
-  更新校验、API 鉴权、门户发现/pinning、代理决策、守护 VER；剩余缺口见 §5。查旧行为：
+  更新校验、API 鉴权、门户发现/pinning、代理决策、守护 VER，另有 `e2e_install.ps1` 覆盖
+  安装/卸载；剩余缺口见 §5。查旧行为：
   `git show archive/python-0.6.4:tests/test_core.py`（标签同时保存了 build/smoke 脚本）。
 - **P2 大件未做**：`IconRenderer` 的资产导出尚无视觉回归测试（改 icon.html 后靠肉眼比对
   `splash.png` / `app-256.png`）；`build_green.ps1` 保留为开发应急构建，不随 Release 发布。

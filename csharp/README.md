@@ -123,7 +123,6 @@ powershell -ExecutionPolicy Bypass -File csharp/build_green.ps1 [-Version 0.7.0]
   指向工作区内目录（工作区内的 exe 不能写 `%TEMP%` / `%LOCALAPPDATA%`）；真实用户无此限制。
 
 ## 安装器（Velopack + 自绘引导器）
-
 ```powershell
 powershell -ExecutionPolicy Bypass -File csharp/build_installer.ps1 [-Version 1.0.0-preview.3] [-NoDelta]
 # 产物（dist\releases）：
@@ -188,6 +187,21 @@ powershell -ExecutionPolicy Bypass -File csharp/build_installer.ps1 [-Version 1.
 克制的单一主色、无系统渐变/大图标。包括但不限于安装器引导页、卸载器、
 错误对话框——不要直接弹 Win32/WinForms 默认样式的窗口；优先复用 UI 的
 HTML 页面（本地 HTTP + WebView2）或按同一套视觉规范自绘。
+
+## 安装/卸载 E2E（手动，发版前跑）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File csharp/tests/e2e_install.ps1
+```
+
+用独立 `packId=CampusNetAuthE2E` / 标题打一个一次性安装包，装到 `%TEMP%\cna_e2e_install`，
+断言「current 目录 / Update.exe / 卸载注册项 / 桌面与开始菜单快捷方式 / 没有自启项」，
+再 `Update.exe --uninstall --silent` 并断言全部清干净，最后核对**真实安装**未被动过。
+
+- 为什么用别的 AppId：同一 AppId 会改写真实安装的注册项与快捷方式，等于拿用户的程序做实验；
+- 前置条件：`csharp/dist/publish` 已存在（或先 `dotnet publish`）；
+- `-KeepInstall` 只装不卸，便于手工点开界面看，清理用 `Update.exe --uninstall --silent`；
+- 不进 CI（需要真实安装权限与约 60 MB 打包），按发版节奏手动执行。
 
 ## 注意
 
