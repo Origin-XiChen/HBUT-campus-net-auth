@@ -76,7 +76,7 @@ stop / proxy / update / upgrade / install / uninstall / log / test`。
   系统通知（AUMID + Shell_NotifyIcon，守护进程也能弹）、安装版卸载接管
   （`Update.exe --uninstall`）、自启命令自愈 + 卸载时移除自启、
   旧版目录自动迁移清理（导入数据 → 停旧守护 → 整目录移入回收站 → 失败重试）
-- 里程碑 5（已完成）：与 Python 版行为对拍、关键用例移植（当前 C# 自检 26 项）；
+- 里程碑 5（已完成）：与 Python 版行为对拍、关键用例移植（当前 C# 自检 74 项）；
   Python 0.6.4 主线已归档到 `archive/python-0.6.4` 标签并从 `main` 移除
 
 ## 图标（代码绘制，无 AI 水印）

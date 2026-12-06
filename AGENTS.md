@@ -16,7 +16,7 @@
 git status -sb                 # 工作区是否干净、与远端是否一致
 git log --oneline -8           # 最近提交
 gh release list                # 最新 Release（gh 可能不在 PATH，见 §4）
-dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 26 项，应全绿）
+dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 74 项，应全绿）
 node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 ```
 
