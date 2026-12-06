@@ -21,7 +21,8 @@ CampusNetAuth.exe
 CampusNetAuthDaemon.exe
 CampusNetAuthUninstall.exe
 
-# ===== Python =====
+# ===== 本机遗留（Python 0.6.4 已归档到 archive/python-0.6.4，这些规则只用于
+# 拦住本机尚未删除的旧脚本与缓存，不属于仓库内容）=====
 __pycache__/
 *.pyc
 

@@ -38,18 +38,18 @@ dotnet run --project tests/CampusNetAuth.Tests -- --notify   # 手动探针：�
 delta；网络受限时可传 `-Baseline <上一版 full.nupkg>` 跳过下载（例如已安装目录
 `packages` 里的缓存包）。
 
-改 `ui/index.html` 后至少做一次静态校验（语法 + id 引用）：
+改 `ui/index.html` 后至少做一次静态校验（语法 + 标签配对 + id 引用，仅需 Node）：
 
 ```bash
-python - <<'EOF'
-import re, pathlib
-html = pathlib.Path('ui/index.html').read_text(encoding='utf-8')
-pathlib.Path('.ui_check.js').write_text('\n'.join(re.findall(r'<script>(.*?)</script>', html, re.S)), encoding='utf-8')
-ids = set(re.findall(r'id="([^"]+)"', html))
-refs = set(re.findall(r"\$\('#([A-Za-z0-9_-]+)'\)", html))
-print('缺失 id:', sorted(refs - ids) or '无')
-EOF
-node --check .ui_check.js
+node tools/check-ui.mjs
+```
+
+仓库级门禁（Node，无 Python）：
+
+```bash
+node tools/check-ui.mjs                    # 前端静态校验
+node tools/privacy-guard.mjs               # 隐私守卫：扫描 tracked 文件
+node --test tools/privacy-guard.test.mjs   # 守卫自身的测试
 ```
 
 ## 运行 CLI
@@ -73,14 +73,14 @@ stop / proxy / update / upgrade / install / uninstall / log / test`。
   系统通知（AUMID + Shell_NotifyIcon，守护进程也能弹）、安装版卸载接管
   （`Update.exe --uninstall`）、自启命令自愈 + 卸载时移除自启、
   旧版目录自动迁移清理（导入数据 → 停旧守护 → 整目录移入回收站 → 失败重试）
-- 里程碑 5（进行中）：与 Python 版行为对拍、单测移植（当前 C# 自检 26 项）；
-  绿色单文件构建已完成（0.7.0 兼容升级件）
+- 里程碑 5（已完成）：与 Python 版行为对拍、关键用例移植（当前 C# 自检 26 项）；
+  Python 0.6.4 主线已归档到 `archive/python-0.6.4` 标签并从 `main` 移除
 
 ## 图标（代码绘制，无 AI 水印）
 
 图标由 `assets/icon.html`（HTML/CSS + 手写 SVG 路径）描述，经
-`tools/IconRenderer`（WebView2 无头渲染，透明背景）导出为 PNG，再由
-`tools/make_assets.py` 生成多尺寸 ICO 与安装引导图：
+`tools/IconRenderer`（WebView2 无头渲染，透明背景）导出为 PNG，再由同一个
+`IconRenderer --assets` 导出多尺寸 ICO 与安装引导图 —— 整条链只用 .NET，不再依赖 Python/Pillow：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File csharp/build_icon.ps1
@@ -161,7 +161,7 @@ powershell -ExecutionPolicy Bypass -File csharp/build_installer.ps1 [-Version 1.
    导入失败或文件被占用时跳过删除，记录 `legacy_cleanup_pending`，下次启动重试。
 3. 回收站不可用（组策略禁用等）时退化为"只删旧版已知程序文件"，未知用户文件保留。
 4. 守护与界面仍是同一个 exe 的两个进程，控制通道仍是 `127.0.0.1:47667`；
-   迁移期 C# 与 Python 守护互相可见（`VER` 协议互通），但不能同时跑两个守护。
+   迁移期 C# 与旧版守护互相可见（`VER` 协议互通），但不能同时跑两个守护。
 5. 卸载：界面「彻底卸载」或系统设置 → 应用。卸载会停止守护、移除开机自启、删除程序
    文件与快捷方式；**`%APPDATA%\CampusNetAuth` 会保留**（重装免配置），需要彻底清理
    请手动删除该目录。
@@ -189,7 +189,7 @@ HTML 页面（本地 HTTP + WebView2）或按同一套视觉规范自绘。
 
 ## 注意
 
-- 与 Python 版**共用** `127.0.0.1:47667` 和 `VER` 控制协议，两者不能同时运行守护；
-  迁移期实测 C# CLI 可以读取 Python 守护的版本（协议互通）。
+- 与旧版（0.6.x / 0.7.x）**共用** `127.0.0.1:47667` 和 `VER` 控制协议，两者不能同时运行守护；
+  迁移期实测 C# CLI 可以读取旧守护的版本（协议互通）。
 - 安装版数据在 `%APPDATA%\CampusNetAuth`，绿色/开发版仍在 exe 同目录；
   安装版首次启动会从安装目录做一次性迁移（不覆盖已有文件）。

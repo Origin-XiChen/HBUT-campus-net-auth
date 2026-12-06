@@ -16,7 +16,8 @@
 git status -sb                 # 工作区是否干净、与远端是否一致
 git log --oneline -8           # 最近提交
 gh release list                # 最新 Release（gh 可能不在 PATH，见 §4）
-python -m unittest discover -s tests   # 全量离线单测（当前 245 项，应全绿）
+dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 26 项，应全绿）
+node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 ```
 
 任何一项不符合预期（有未提交改动、单测红、版本对不上），先查清原因再动手。
@@ -28,45 +29,44 @@ python -m unittest discover -s tests   # 全量离线单测（当前 245 项，�
 锐捷 **ePortal / SAM+** 校园网（iHBUT）无感认证工具。用户装一个 exe，程序自动检测
 "是否在校园网 + 是否已认证"，未认证时自动提交账号密码完成认证；开机自启、断线自愈。
 
-> **自 V1.0.0 起**：产品主体为 `csharp/`（C# 自包含 + Velopack 安装器 + 自绘安装引导器）；
-> 根目录的 Python 0.6.4 代码为历史主线，保留参考/回退。C# 的构建、验收、迁移与
+> **自 V1.0.0 起**：产品主体为 `csharp/`（C# 自包含 + Velopack 安装器 + 自绘安装引导器）。
+> **2026-12-06 起仓库只有一条实现主线**：Python 0.6.4 已归档到 `archive/python-0.6.4` 标签
+> 并从 `main` 移除，仓库内不再有 Python 代码、构建脚本或测试。C# 的构建、验收、迁移与
 > 发布说明见 `csharp/README.md`。
 
 - **交付形态（V1.0.x）**：安装版为主（Velopack + 自绘安装引导器）；自 V1.0.3 起 Release
   只发布安装版，绿色单文件仅保留开发/应急构建。安装版数据在 `%APPDATA%\CampusNetAuth`。
-- **历史形态（0.6.x）**：单文件 `CampusNetAuth.exe`（PyInstaller `--onefile --windowed`），
-  绿色部署，配置/凭据/状态都在 exe 同目录；运行时零第三方依赖（仅标准库），
-  `pywebview` 只用于构建 GUI 外壳。
-- **仅 Windows**（DPAPI、winreg、win32 API / WinForms + WebView2）。
+- **历史形态（0.6.x，已归档）**：单文件 `CampusNetAuth.exe`（PyInstaller），绿色部署，
+  配置/凭据/状态都在 exe 同目录。需要查旧行为时从归档标签取，不要试图在 `main` 上复活。
+- **仅 Windows**（DPAPI、winreg、Win32 API / WinForms + WebView2）。
 
 ## 2. 架构与边界
 
-| 文件 | 行数（0.6.1） | 职责 | 改它要注意 |
-|---|---|---|---|
-| `campusnet.py` | ~4400 | 协议/加密/DPAPI/HTTP/守护循环/自启/升级/更新检查/CLI | 核心。改登录或判定逻辑前先读对应段落与单测 |
-| `gui_server.py` | ~1870 | 本地 HTTP 后端 + **内嵌 HTML/CSS/JS 前端**（约 900 行） | 改前端后必须跑 `check_ui.py` |
-| `desktop.py` | ~630 | pywebview + Edge WebView2 桌面壳（优先启动） | 失败自动回退 tkinter |
-| `ui.py` | ~2070 | tkinter 回退界面 | 功能对齐 `gui_server`，两边都要改 |
-| `diagnose_probe.py` | ~425 | 抓取诊断（排障用，只读） | 不打凭据 |
-| `smoke_regression.py` | ~656 | 端到端冒烟（UI/守护/自启/组件/退出清理） | 需要先构建出 `dist\CampusNetAuth.exe` |
-| `tests/` | — | 离线单测（不联网、不碰真注册表/真实 state） | 见 §5 测试约定 |
-| `build_exe.bat` / `_pyinst_wrap.py` | — | 构建（见 §4） | 纯 ASCII，勿写中文 |
-| `check_ui.py` | ~125 | 内嵌前端静态校验（JS 语法 / 标签 / id 引用） | 改前端后必跑 |
+| 位置 | 行数 | 职责 | 改它要注意 |
+|---|---:|---|---|
+| `Core/PortalClient.cs` | ~680 | 门户发现 / 登录 / 在线判定 / 登出 / 公钥 pinning | 核心。改判定或加密前先看 §3 红线与黄金向量 |
+| `Core/Crypto.cs` | — | RSA 逐字节契约（反转 + 无填充 + 16-bit 小端分块） | 7 组黄金向量必须继续逐字节一致 |
+| `Core/Daemon.cs` | ~790 | 守护循环、退避、`47667` 上的 `STOP/CHECK/VER` | 等待用事件/等待句柄，不要引入长 sleep |
+| `Core/State.cs` / `StateHelpers.cs` | — | state 合并写、原子写、跨进程锁、fail-open | 禁止整体覆盖写（会冲掉守护记录的 events） |
+| `Core/{Config,Credentials,Autostart,ProxyGuard,LegacyCleanup}.cs` | — | 配置归一、DPAPI 凭据、自启、代理守卫、旧版目录清理 | 兼容契约见下；改格式要先补 C# 测试 |
+| `App/Program.cs` / `Cli.cs` | ~150 / ~530 | 入口与 CLI 子命令 | 新增命令要同步 README 命令表 |
+| `App/MainForm.cs` / `ApiServer.cs` | ~476 / ~774 | WebView2 无边框窗口 / 本地 HTTP API（token + 回环 Host 鉴权） | **唯一界面路径**，没有兜底 UI |
+| `ui/index.html` | ~2070 | 内嵌前端（编译进 App 资源） | 改完必跑 `node tools/check-ui.mjs` |
+| `Setup/` | — | 自绘安装引导器 + Velopack 安装钩子 | 视觉规范见 `csharp/README.md` |
+| `tests/CampusNetAuth.Tests/` | ~645 | 零依赖离线自检（自建 mini 框架，不走 vstest） | 见 §5 测试约定 |
+| `tools/IconRenderer/` | — | 图标渲染 + 资产导出（ICO/PNG/splash），纯 .NET | 不再有 Pillow/Python 依赖 |
 
-运行时要点（0.6.x）：
+运行时要点：
 
-- **守护不是独立程序**：`CampusNetAuth.exe daemon` 的子进程；控制通道是
-  `127.0.0.1:47667` 上的 `STOP` / `CHECK` / `VER` 指令。
-- **自启** = HKCU `...\CurrentVersion\Run` 值 `CampusNetAuth` = `"<exe>" daemon`
-  （0.6.0 起不再经 VBS）。
-- **更新**：只查 GitHub `/releases/latest`；0.6.2 起可一键下载资产并就地升级
-  （`download_release_asset()` → `apply_upgrade()`），下载只认
-  `github.com/<repo>/releases/download/` 前缀，校验大小 + sha256 + 版本后才换文件，
-  **绝不执行**下载的文件。
-- **组件**：0.6.0 起自启/守护/界面合并为同一个 exe；`CampusNetAuthDaemon.vbs` /
-  `CampusNetAuthUI.vbs` 仅作历史残留清理，**不要恢复成主路径**。
-- **版本单一来源**：`campusnet.py` 顶部 `APP_VERSION`；exe 版本资源由
-  `_pyinst_wrap.py` 从它生成。发布说明、`--version`、升级判定都以它为准。
+- **守护不是独立程序**：同一 exe 的 `daemon` 子进程；控制通道是 `127.0.0.1:47667` 上的
+  `STOP` / `CHECK` / `VER` 指令（与 0.6.x/0.7.x 互通，两种守护不能同时跑）。
+- **自启** = HKCU `...\CurrentVersion\Run` 值 `CampusNetAuth` = `"<exe>" daemon`。
+- **界面**：WebView2 + 本地 HTTP，`/api/*` 需 `X-CNA-Token` 且 Host 必须回环；
+  WebView2 Runtime 缺失时只弹提示（`MainForm.cs:403`），没有第二套界面。
+- **数据**：安装版 `%APPDATA%\CampusNetAuth`；开发/绿色版在 exe 同目录；`CNA_DATA_DIR` 可覆盖。
+- **版本单一来源**：`App.csproj` 与 `Setup.csproj` 的 `<Version>`（两处必须一致）。
+- **必须保留的兼容契约**：`DPAPI\x01` 与旧裸 DPAPI 凭据、state 合并写/原子写/fail-open、
+  旧 Run 键与 VBS 自启迁移、旧绿色目录移入回收站、ePortal 协议与 RSA 逐字节契约。
 
 ## 3. 安全红线（不可违反）
 
@@ -94,49 +94,44 @@ python -m unittest discover -s tests   # 全量离线单测（当前 245 项，�
 ## 4. 环境与工具链陷阱（都踩过）
 
 - **仓库目录里的 exe 可能无法直接运行**：在受限沙箱（WorkBuddy 等）中，工作区内构建的
-  exe 会被拦截 `%TEMP%` 解包，弹 `Could not create temporary directory!`。验证时把 exe
-  **复制到工作区外**运行，或直接跑冒烟（它在 `%TEMP%` 解包）。
-- **`.bat` 必须纯 ASCII**：cmd.exe 切换代码页后按字符偏移读批处理，含中文会错位。中文文案
-  只放 Python 文件（UTF-8）。
+  自包含 exe 会被拦截 `%TEMP%` 解包，弹 `Could not create temporary directory!`。验证时把
+  exe **复制到工作区外**运行，或把 `TEMP/TMP`、`DOTNET_BUNDLE_EXTRACT_BASE_DIR`、
+  `CNA_DATA_DIR` 指向工作区内目录。
 - **日志是 UTF-8**：不要用 `type` / `Get-Content` 读（会按 GBK 解成乱码），用
   `CampusNetAuth.exe log`。
-- **子进程输出编码**：捕获子进程输出必须 `PYTHONIOENCODING=utf-8` + GBK 兜底
-  （见 `_task_self_test`），否则中文乱码。
-- **CLI `print` 字面量必须 GBK 可编码**：`✓/✗` 这类字符会让 GBK 控制台抛
-  `UnicodeEncodeError`（有单测 `TestCliOutputEncoding` 兜底）。
-- **构建要用 `_pyinst_wrap.py`**：开发沙箱的 `sitecustomize` 把 `os.remove/rmdir` 重定向到
-  回收站 API，会让 PyInstaller `--clean` 静默失败。`build_exe.bat` 已用
-  `python -E -S _pyinst_wrap.py` 绕过，并支持 `CNA_BUILD_PYTHON` / `CNA_PY_SITE` 覆盖。
+- **dotnet 不在 PATH**：SDK 装在 `%USERPROFILE%\.dotnet`，先
+  `export PATH="$HOME/.dotnet:$PATH"; export DOTNET_ROOT="$(cygpath -w "$HOME/.dotnet")"`。
+- **门禁只依赖 Node（≥18，CI 用 22）**：`node tools/check-ui.mjs`、`node tools/privacy-guard.mjs`、
+  `node --test tools/privacy-guard.test.mjs`。Node 缺失时门禁必须判失败，不能静默跳过。
 - **`gh` 可能不在 PATH**：先 `command -v gh`；找不到时检查常见安装位置（如
   `~/.workbuddy/binaries/gh/bin/gh.exe`），**不要**因此改用裸 API + token。
-- **Python 版本**：构建环境为 3.14；代码须保持 3.9+ 语法（不要用 3.10+ 的 match 等）。
+- **沙箱会吞 `.git/refs` 写入**：`checkout -b` / `tag` / `commit` 在受限沙箱里可能不落盘，
+  这类操作要用 `dangerouslyDisableSandbox`，做完立刻 `git rev-parse HEAD` 复核。
 
 ## 5. 改动与验收清单（每次提交前）
 
 | 改了什么 | 必须执行 |
 |---|---|
-| 任意 C# 代码 | `dotnet run --project csharp/tests/CampusNetAuth.Tests`（全绿） |
-| 任意 Python 代码 | `python -m unittest discover -s tests`（全绿） |
-| 任意 `.py` | `python -m py_compile campusnet.py gui_server.py desktop.py ui.py diagnose_probe.py smoke_regression.py smoke_state_write.py smoke_uninstall.py e2e_test.py` |
-| `gui_server.py` 内嵌前端 | `python check_ui.py`（JS 语法 / 标签配对 / id 引用） |
-| `csharp/ui/index.html` | JS 语法 + ID 引用校验（见 `csharp/README.md`） |
-| 协议 / 登录 / 发现 / 判定 | 新增或更新单测；必要时真机**只读**探测（绝不发凭据） |
+| 任意 C# 代码 | `dotnet build csharp/CampusNetAuth.slnx` + `dotnet run --project csharp/tests/CampusNetAuth.Tests`（全绿） |
+| `csharp/ui/index.html` | `node tools/check-ui.mjs`（JS 语法 / 标签配对 / id 唯一性与引用） |
+| 测试 / 示例 / 文档 / 注释 / 配置 | `node tools/privacy-guard.mjs`（无真实个人信息；MAC 用合法合成占位值） |
+| 协议 / 登录 / 发现 / 判定 | 新增或更新 C# 自检；必要时真机**只读**探测（绝不发凭据）；RSA 黄金向量不得失效 |
 | C# 打包 / 版本 / 升级 | `csharp/build_installer.ps1` + C# 自检 + 校验 `releases.win.json` 与 nupkg 的 size/SHA1/SHA256 |
-| Python 历史线打包 / 自启 / 守护 | 重建 exe + `python smoke_regression.py`（全 PASS） |
-| 新增/修改测试、示例、文档、注释 | 无真实个人信息；MAC 用合法合成占位值；改 RSA 明文须重算黄金密文 |
-| 任意提交前 | `git diff --cached` 逐行自查；跑下方隐私扫描；确认未暂存 `probe/`、`config.json`、`state.json`、`.workbuddy/` |
+| 图标 / 资产 | `csharp/build_icon.ps1`（纯 .NET，渲染 + ICO/PNG/splash 导出） |
+| 任意提交前 | `git diff --cached` 逐行自查；跑隐私守卫；确认未暂存 `probe/`、`config.json`、`state.json`、`.workbuddy/` |
 
 测试约定：
 
-- **离线**：不联网、不碰真实注册表（用内存版 `winreg`）、不写真实 `state.json`
-  （用 `tests/test_core.py` 的 `_StateDirMixin`）。
-- 测试用例写在对应主题的文件里（`test_core` / `test_login_page_fallback` /
-  `test_portal_discovery` / `test_portal_recovery` / `test_runtime_hygiene` /
-  `test_update_check`），不要全堆进 `test_core.py`。
-- 涉及时间/网络/进程的用例，优先注入依赖（例如 `DaemonReplay`）而不是 sleep。
-- **隐私守卫**：`tests/test_privacy.py` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
+- **离线**：不联网、不碰真实注册表、不写真实 `state.json`；需要环境的地方注入依赖。
+- 用例写在 `tests/CampusNetAuth.Tests/Tests.cs`（自建 mini 框架，`Run("名称", ...)` 注册），
+  按主题分区而不是全堆在一起。
+- 涉及时间/网络/进程的用例，注入依赖或缩短超时，不要长 sleep。
+- **隐私守卫**：`tools/privacy-guard.mjs` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
   路径、邮箱、token/私钥；新增示例数据必须用合成值并同步脚本里的 allowlist。失败信息只报
-  文件与类别、不回显原值，避免 CI 日志二次泄露。
+  文件与类别、不回显原值，避免 CI 日志二次泄露。守卫自身有测试：`node --test tools/privacy-guard.test.mjs`。
+- **已知覆盖缺口（Python oracle 已归档，必须补 C# 测试）**：门户发现/恢复退避、公钥 pinning、
+  代理/PAC 守卫、更新 URL 白名单与大小/SHA/PE 校验、守护 VER 握手与 PID 复用防误杀、
+  本地 API token/Host 鉴权、Velopack 安装/升级/卸载 E2E。
 
 代码风格：注释写"为什么"（中文），不写复述代码的废话；不引入新依赖；不加没要求的抽象。
 
@@ -174,7 +169,7 @@ git grep -nE "\b[0-9]{10}\b" -- .      # 人工确认全是占位值/时间戳/�
    脚本会把 `releases.win.json` / `RELEASES` 裁剪为本版本条目（与 `vpk upload github` 一致）。
    **不要**把绿色 exe / Portable zip 放进 Release。每个 Release 只允许 **1 个 full + 1 个 delta**，
    否则 Velopack 的 GitHub delta 回溯会混乱。
-3. 校验：PE 版本与 `--version` 为新版本；C# 自检、Python 单测、UI 静态校验通过；
+3. 校验：PE 版本与 `--version` 为新版本；C# 自检、前端静态校验与隐私守卫通过；
    核对 `releases.win.json` 里 Full/Delta 资产的 size/SHA1/SHA256 与文件一致；用已安装旧版
    执行一次「检查更新」确认能看到新版本（不替用户点安装；有 delta 时下载量应明显小于完整包）。
 4. 提交（中文 Conventional Commits，标题带版本号，正文写清"为什么 + 做了什么 + 怎么验证"）
@@ -202,8 +197,9 @@ git grep -nE "\b[0-9]{10}\b" -- .      # 人工确认全是占位值/时间戳/�
   "代码由 AI 编写、参与 AI 含 DeepSeek"）。
 - 合并 PR 的提交标题：`Merge PR #N: <PR 标题>`；正文写清冲突解决与验证结果。
   PR 与 main 冲突（常见于版本号/测试数据）时：**本地解冲突后推送**，GitHub 会自动标记 MERGED。
-- **审查 PR 的标准动作**：读完整 diff → 在 PR 分支跑单测 / 编译 / `check_ui` → 关键路径
-  真机只读验证 → 写结论（区分"必须修"与"小瑕疵"）→ 合并后补一个跟进提交修掉发现的问题。
+- **审查 PR 的标准动作**：读完整 diff → 在 PR 分支跑 C# 自检 / `node tools/check-ui.mjs` /
+  `node tools/privacy-guard.mjs` → 关键路径真机只读验证 → 写结论（区分"必须修"与"小瑕疵"）→
+  合并后补一个跟进提交修掉发现的问题。
 - 发布 Release 后把链接补进相关 PR/issue；不要跨 issue 刷屏。
 - 评论里不贴日志中的凭据、账号、MAC、个人路径。
 
@@ -219,9 +215,11 @@ CampusNetAuth.exe daemon        # 前台跑守护（通常由自启/界面拉起
 CampusNetAuth.exe upgrade --check     # 守护版本 + 本地升级候选 + 上次远端检查结论
 CampusNetAuth.exe upgrade             # 就地升级（停守护→换文件→重启守护）
 CampusNetAuth.exe update [--force] [--open]   # 查 GitHub 最新 Release（只检查）
-CampusNetAuth.exe uninstaller         # 彻底卸载（独立 exe，界面里也可触发）
 CampusNetAuth.exe test                # 自检（离线协议自测）
 ```
+
+卸载走界面「程序维护 → 彻底卸载」或 Windows「设置 → 应用」；安装版的卸载由 Velopack
+（`Update.exe --uninstall`）接管，旧版的 `uninstaller` 命令与独立卸载 exe 已退役。
 
 关键配置项（`config.json`，全部有默认值）：`portal_host/portal_port`、`username`、
 `service`（default/DX/LT/YD/auto）、`detect_targets`、`login_page_hints`（网关不劫持时的
@@ -231,12 +229,12 @@ CampusNetAuth.exe test                # 自检（离线协议自测）
 
 > **规则**：每发一次 Release 必须在表里补一行；未发布的 main 改动写在"当前开发线"。
 > 版本号以 C# `csharp/src/CampusNetAuth.App/CampusNetAuth.App.csproj` 的 `<Version>` 为准
-> （0.6.x 历史线以 `campusnet.py` 的 `APP_VERSION` 为准），本表只做摘要。
+> （`Setup.csproj` 必须同步），本表只做摘要。
 
 **当前开发线**：`main`（C# 主线），`AppInfo.Version = 1.0.6`；
 已发布 **V1.0.6 体验修缮版**（安装/更新/通知全程静音、测速未通过的线路也可选、
 重复启动激活已有窗口），
-历史版本 V0.6.x（Python）、V0.7.0 绿色过渡版、V1.0.0 正式版、V1.0.1 补丁版、
+历史版本 V0.6.x（Python，已归档到 `archive/python-0.6.4`）、V0.7.0 绿色过渡版、V1.0.0 正式版、V1.0.1 补丁版、
 V1.0.2 界面版（最后一个绿色包）、V1.0.3 交互版（首个仅安装版）、
 V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体验版（线路测速选择）。
 **V1.0.3 起 Release 只发布安装版**（绿色包不再上传）。
@@ -276,8 +274,13 @@ V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体
   旧版测试数据里的真实账号与 MAC。已评估改写历史成本高、且无法保证清理第三方副本与
   GitHub 引用缓存，决定不 force-push 追溯；现有 tracked 文件已清理干净，后续按 §3
   红线不再新增。
-- **P2 大件未做**：`campusnet.py` 拆包（portal/crypt/cred/daemon/autostart/cli）、
-  删除 `ui.py`（约 2000 行）改浏览器回退、6 个中文管理 `.bat` 的去留。
+- **脱 Py 收尾（2026-12-06）**：Python 0.6.4 已归档到 `archive/python-0.6.4` 并从 `main` 删除
+  （23 个 `.py`、15,145 行、245 项单测随之退出 CI）。**C# 自检目前只有 26 项，覆盖缺口见 §5**，
+  下一版起优先补：门户发现/恢复退避、pinning、代理守卫、更新 URL/大小/SHA/PE 校验、守护
+  VER/PID、API 鉴权、Velopack 安装与卸载 E2E。查旧行为：
+  `git show archive/python-0.6.4:tests/test_core.py`（标签同时保存了 build/smoke 脚本）。
+- **P2 大件未做**：`IconRenderer` 的资产导出尚无视觉回归测试（改 icon.html 后靠肉眼比对
+  `splash.png` / `app-256.png`）；`build_green.ps1` 保留为开发应急构建，不随 Release 发布。
 - **更新包没有代码签名**：一键下载已校验大小 + GitHub API 的 sha256 + PE 版本/ProductName，
   但没有 Authenticode 签名，也没有独立于 GitHub 的哈希渠道；若在意供应链，可再加签名或
   Release 附 `SHA256SUMS`。

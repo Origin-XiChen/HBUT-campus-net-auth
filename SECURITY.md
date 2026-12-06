@@ -4,7 +4,7 @@
 
 ## 支持范围
 
-- 仅支持 **最新 Release**（版本号以源码 `campusnet.py` 顶部 `APP_VERSION` 为准，不在此硬编码，避免文档过期）。
+- 仅支持 **最新 Release**（版本号以 `csharp/src/CampusNetAuth.App/CampusNetAuth.App.csproj` 的 `<Version>` 为准，不在此硬编码，避免文档过期）。
 - 旧版本可能存在已知或未知问题，请优先升级到最新版后再反馈。
 - 源码状态以 `main` 分支为准；未发布分支的代码不属于支持范围。
 

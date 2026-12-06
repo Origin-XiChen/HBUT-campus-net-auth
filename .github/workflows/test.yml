@@ -7,33 +7,20 @@ on:
     branches: [main]
 
 jobs:
-  unit:
+  # 仓库级门禁：只依赖 Node（Windows 运行器自带），不依赖 Python。
+  gates:
     runs-on: windows-latest
-    env:
-      # 运行器控制台默认 cp1252：不设这个，凡是有中文输出的 Python 步骤都可能
-      # UnicodeEncodeError 直接失败（本项目已经踩过一次）。
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - name: Compile check (all Python sources)
-        run: python -m py_compile campusnet.py gui_server.py desktop.py ui.py diagnose_probe.py smoke_regression.py smoke_state_write.py smoke_uninstall.py e2e_test.py
-      - name: Build embedded uninstaller (C# via csc.exe from .NET Framework)
-        run: cmd /c build_uninstaller.bat
-      - name: Verify uninstaller artifact
-        run: |
-          python -c "import os; p='build_assets/CampusNetAuthUninstall.exe'; assert os.path.exists(p), p; print('uninstaller bytes:', os.path.getsize(p))"
-      - name: Uninstaller end-to-end (isolated dir, silent, no network)
-        run: python smoke_uninstall.py
-      - name: Unit tests (offline, no network)
-        run: python -m unittest discover -s tests -v
-      - name: Frontend JS syntax check (INDEX_HTML embedded in gui_server.py)
-        run: |
-          python -c "import re; src=open('gui_server.py',encoding='utf-8').read(); open('_ci_ui_check.js','w',encoding='utf-8').write(re.search(r'<script>(.*?)</script>', src, re.S).group(1))"
-          node --check _ci_ui_check.js
+          node-version: "22"
+      - name: UI static check (csharp/ui/index.html)
+        run: node tools/check-ui.mjs
+      - name: Privacy guard (tracked files only)
+        run: node tools/privacy-guard.mjs
+      - name: Privacy guard self-tests
+        run: node --test tools/privacy-guard.test.mjs
 
   csharp:
     runs-on: windows-latest
