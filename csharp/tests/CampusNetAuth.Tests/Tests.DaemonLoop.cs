@@ -107,4 +107,92 @@ public static class DaemonLoopTests
             }
         }
     }
+
+    /// <summary>
+    /// 残留会话自愈：门户登录返回 success，但会话并未建立（探测仍判未认证）。
+    /// 守护必须主动下线清残留再重试，而不是把"登录成功"当成已联网。
+    /// </summary>
+    public static void StaleSessionRecovery()
+    {
+        AppInfo.SingletonPort = FakePortal.FreePort();
+        var portalPort = FakePortal.FreePort();
+        ResetArtifacts();
+        Assert.True(CredentialStore.Save("selftest-password"), "应能写入测试凭据");
+
+        var page = "<html><body><form action=\"index.jsp\" method=\"post\">" +
+                   "<input id=\"pwd\" name=\"pwd\" value=\"\">" +
+                   "<input id=\"passwordEncrypt\" name=\"passwordEncrypt\" value=\"true\">" +
+                   $"<input id=\"publicKeyExponent\" name=\"publicKeyExponent\" value=\"{RsaGoldenTests.Exp}\">" +
+                   $"<input id=\"publicKeyModulus\" name=\"publicKeyModulus\" value=\"{RsaGoldenTests.Mod}\">" +
+                   "</form></body></html>";
+
+        using var portal = new FakePortal(portalPort, (method, path) =>
+        {
+            if (path == "/probe") return new FakePortal.Reply(200, "<html>eportal</html>");
+            if (path == "/")
+                return new FakePortal.Reply(302, Location: "/eportal/index.jsp?mac=aabbccddee01");
+            if (path.Contains("method=login")) return new FakePortal.Reply(200, "{\"result\":\"success\"}");
+            if (path.Contains("method=logout")) return new FakePortal.Reply(200, "{\"result\":\"success\"}");
+            if (path.StartsWith("/eportal/index.jsp")) return new FakePortal.Reply(200, page);
+            return null;
+        });
+
+        var cfg = new JsonObject
+        {
+            ["username"] = "1234567890",
+            ["portal_host"] = "127.0.0.1",
+            ["portal_port"] = portalPort,
+            ["portal_base"] = "/eportal",
+            ["service"] = "default",
+            ["interval"] = 1,
+            ["retry_interval"] = 1,
+            ["max_interval"] = 4,
+            ["offline_interval"] = 1,
+            ["recheck_interval"] = 1,
+            ["timeout"] = 1,
+            ["probe_timeout"] = 1,
+            ["verify_interval"] = 1,
+            ["proxy_guard"] = "off",
+            ["pin_pubkey"] = false,
+            ["login_page_hints"] = new JsonObject(),
+            // 探测目标指向假门户：返回 200 且正文含 eportal → 判定"未认证"而不是"在线"
+            ["detect_targets"] = new JsonArray(new JsonObject
+            {
+                ["host"] = "127.0.0.1",
+                ["port"] = portalPort,
+                ["path"] = "/probe",
+            }),
+        };
+
+        var exit = -1;
+        var task = Task.Factory.StartNew(() => exit = Daemon.Run(cfg),
+            TaskCreationOptions.LongRunning);
+        try
+        {
+            Assert.True(WaitFor(() => LogText().Contains("登录成功")), "假门户应让登录返回成功");
+            Assert.True(WaitFor(() => LogText().Contains("登录后复核未通过")),
+                "登录成功但会话未建立时应识别为残留会话");
+            Assert.True(WaitFor(() => LogText().Contains("主动下线")),
+                "应主动下线清理残留会话后再重试");
+
+            // 立刻 STOP：避免跑到第 3 轮触发系统通知
+            using (var client = new TcpClient())
+            {
+                client.Connect("127.0.0.1", AppInfo.SingletonPort);
+                var stream = client.GetStream();
+                stream.ReadTimeout = 1000;
+                stream.Write(Encoding.UTF8.GetBytes("STOP"));
+                try { stream.Read(new byte[8], 0, 8); } catch { }
+            }
+            Assert.True(task.Wait(6000), "收到 STOP 应退出");
+            Assert.Equal(0, exit, "退出码应为 0");
+        }
+        finally
+        {
+            if (!task.IsCompleted)
+            {
+                try { task.Wait(3000); } catch { }
+            }
+        }
+    }
 }

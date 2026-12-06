@@ -16,7 +16,7 @@
 git status -sb                 # 工作区是否干净、与远端是否一致
 git log --oneline -8           # 最近提交
 gh release list                # 最新 Release（gh 可能不在 PATH，见 §4）
-dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 75 项，应全绿）
+dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 76 项，应全绿）
 node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 ```
 
@@ -133,16 +133,17 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 - **隐私守卫**：`tools/privacy-guard.mjs` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
   路径、邮箱、token/私钥；新增示例数据必须用合成值并同步脚本里的 allowlist。失败信息只报
   文件与类别、不回显原值，避免 CI 日志二次泄露。守卫自身有测试：`node --test tools/privacy-guard.test.mjs`。
-- **覆盖现状（2026-12-06：C# 自检 75 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
+- **覆盖现状（2026-12-06：C# 自检 76 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
   版本/产品名校验、本地 API 的 token + 回环 Host 鉴权、门户发现（重定向优先 / 跨主机拒绝 /
   备用路径 / 无登录页返回 null）、凭据提交门槛、公钥 pinning 四个分支、代理守卫决策矩阵、
   守护 `VER` 回执解析、**按 pid 强杀的归属校验**（含真子进程验证）、退避公式与可打断等待，
-  以及**守护主循环端到端**（离线退避 → 门户恢复清零 → 探测无结论继续退避 → STOP 优雅退出）。
-- **仍存在的缺口**：`stale` 复核分支（登录成功但会话未建立 → 主动下线重试）与登录失败重试的
-  完整序列，需要假门户扮演"登录成功但 `getOnlineUserInfo` 无 userIndex"等多角色剧本。
+  以及**守护主循环端到端**两条：离线退避→恢复清零→探测无结论→STOP；残留会话主动下线重试。
+- **仍存在的缺口**：登录失败重试的完整序列（`retry×streak` 的节奏）——该分支会触发真实系统
+  通知，测试里跑会弹气球，需要先有"通知抑制"钩子才适合进自检。
 - **守护级用例怎么隔离**：`AppInfo.SingletonPort` 不是常量，测试可用
   `AppInfo.SingletonPort = <随机端口>`（生产侧对应环境变量 `CNA_SINGLETON_PORT`）；
-  配置里必须 `proxy_guard=off`（否则会动真实系统代理）、`detect_targets` 置空以复现"探测无结论"。
+  配置里必须 `proxy_guard=off`（否则会动真实系统代理）；`detect_targets` 支持可选 `port`
+  字段（默认 80），用它把探测目标指到假门户，就能分别复现"在线/未认证/探测无结论"。
 - **安装/卸载 E2E 已覆盖**：`csharp/tests/e2e_install.ps1`（发版前手动跑）。它用独立
   `packId=CampusNetAuthE2E` 打一个一次性安装包，装到 `%TEMP%` → 断言注册项/快捷方式/
   无自启 → 静默卸载 → 断言清理干净，**真实安装全程不被触碰**。不要图省事直接对正式包跑

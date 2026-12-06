@@ -160,7 +160,7 @@ HBUT-campus-net-auth/
 | `verify_interval` | `5` | 登录成功后即时确认等待（秒）：防网关"假成功" |
 | `recheck_interval` | `30` | 校外/断网退避期间的环境快探间隔（秒），网络恢复即时响应 |
 | `logout_pause` | `600` | 手动「下线」后的静默期（秒）：用户显式下线后守护不自动登回；`0` = 关闭。界面「立即连接」或 `login` 会立刻解除静默期 |
-| `detect_targets` | 3 个 | 连通性检测目标（HTTP，避免 HTTPS 证书干扰） |
+| `detect_targets` | 3 个 | 连通性检测目标（HTTP，避免 HTTPS 证书干扰）。每项可选 `port`（默认 80），一般不用写 |
 | `login_page_hints` | `wlanacname/logic` + `nasip/10.253.0.17` | 登录页兜底参数：未认证时若网关不做 302 劫持（未认证阶段 DNS 直接被黑洞），程序会按 `wlanacname` + `nasip` + 本机 IP/MAC 自行拼出带 queryString 的登录页 URL。取值方法：浏览器登录一次，把地址栏 `index.jsp?` 后面的参数抄过来（`wlanacname`/`nasip` 必须与 SAM+ 里登记的 portal 设备一致，否则门户只会回「WEB认证设备未注册」）。`wlanuserip`/`wlanparameter` 留空则用本机地址自动填充；置为 `{}` 或 `false` 关闭兜底 |
 | `pin_pubkey` | `true` | 门户公钥 pinning（TOFU）：首次登录成功后记住门户 RSA 公钥指纹，之后指纹变化或门户突然不要求加密都会**拒绝发送凭据**；学校换密钥时删 `state.json` 的 `portal_pubkey_fp` 重新锚定 |
 | `proxy_guard` | `auto` | 系统代理守卫：`auto` 认证前检测到系统代理就按"校园网内一律关 / 校外只关死代理"处理；`off` 完全不碰代理设置 |

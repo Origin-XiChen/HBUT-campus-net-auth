@@ -135,14 +135,14 @@ public sealed class PortalClient
         {
             foreach (var t in list)
             {
-                results.Add(Http.Request("GET", t.GetString("host"), 80,
+                results.Add(Http.Request("GET", t.GetString("host"), TargetPort(t),
                     t.GetString("path", "/"), timeout: ptime));
             }
         }
         else
         {
             var tasks = list.Select(t => Task.Run(() =>
-                Http.Request("GET", t.GetString("host"), 80,
+                Http.Request("GET", t.GetString("host"), TargetPort(t),
                     t.GetString("path", "/"), timeout: ptime))).ToArray();
             results.AddRange(Task.WhenAll(tasks).GetAwaiter().GetResult());
         }
@@ -182,6 +182,16 @@ public sealed class PortalClient
             }
         }
         return anyConnected ? (false, (string?)null) : (null, (string?)null);
+    }
+
+    /// <summary>
+    /// 探测目标端口：默认 80。带 port 字段时可以指向别的端口——离线自检（假门户）与
+    /// 非 80 端口的特殊环境都靠它，正式配置不写这个字段。
+    /// </summary>
+    private static int TargetPort(JsonObject target)
+    {
+        var port = target.GetInt("port", 80);
+        return port is > 0 and <= 65535 ? port : 80;
     }
 
     public bool PortalReachable()

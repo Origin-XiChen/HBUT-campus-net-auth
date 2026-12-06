@@ -218,6 +218,7 @@ public static class Program
         Run("退避等待（recheck=0 不空转）", BackoffTests.WaitWithZeroRecheckDoesNotSpin);
 
         Run("守护循环（离线退避→恢复清零→探测无结论→STOP）", DaemonLoopTests.RecoversFromOfflineBackoff);
+        Run("守护循环（残留会话主动下线重试）", DaemonLoopTests.StaleSessionRecovery);
 
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
