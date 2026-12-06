@@ -37,21 +37,31 @@ public static class Daemon
             var buffer = new byte[1024];
             var n = stream.Read(buffer, 0, buffer.Length);
             if (n <= 0) return (false, null, null, "无回执（旧版守护，不认识 VER 指令）");
-            var raw = Encoding.UTF8.GetString(buffer, 0, n).Trim();
-            if (raw.Length == 0) return (false, null, null, "无回执（旧版守护，不认识 VER 指令）");
-            if (!raw.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
-                return (false, null, null, "回执无法解析：" + raw[..Math.Min(64, raw.Length)]);
-            var body = raw[2..].Trim();
-            var tab = body.IndexOf('\t');
-            var ver = tab >= 0 ? body[..tab].Trim() : body.Trim();
-            var path = tab >= 0 ? body[(tab + 1)..].Trim() : null;
-            if (ver.Length == 0) return (false, null, null, "回执无法解析：" + raw[..Math.Min(64, raw.Length)]);
-            return (true, ver, string.IsNullOrEmpty(path) ? null : path, "");
+            return ParseVerReply(Encoding.UTF8.GetString(buffer, 0, n));
         }
         catch (Exception e)
         {
             return (false, null, null, "指令发送失败：" + e.GetType().Name);
         }
+    }
+
+    /// <summary>
+    /// 解析守护对 VER 的回执：`OK &lt;版本&gt;\t&lt;exe 路径&gt;`（路径可缺省）。
+    /// 抽成纯函数，旧版守护直接关连接、回执乱码等分支才能离线测。
+    /// </summary>
+    public static (bool Ok, string? Version, string? ExePath, string Detail) ParseVerReply(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return (false, null, null, "无回执（旧版守护，不认识 VER 指令）");
+        var text = raw.Trim();
+        if (!text.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
+            return (false, null, null, "回执无法解析：" + text[..Math.Min(64, text.Length)]);
+        var body = text[2..].Trim();
+        var tab = body.IndexOf('\t');
+        var ver = tab >= 0 ? body[..tab].Trim() : body.Trim();
+        var path = tab >= 0 ? body[(tab + 1)..].Trim() : null;
+        if (ver.Length == 0)
+            return (false, null, null, "回执无法解析：" + text[..Math.Min(64, text.Length)]);
+        return (true, ver, string.IsNullOrEmpty(path) ? null : path, "");
     }
 
     public static (bool Stale, string? Version, string Reason) Stale()

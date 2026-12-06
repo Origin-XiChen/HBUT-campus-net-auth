@@ -133,9 +133,15 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 - **隐私守卫**：`tools/privacy-guard.mjs` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
   路径、邮箱、token/私钥；新增示例数据必须用合成值并同步脚本里的 allowlist。失败信息只报
   文件与类别、不回显原值，避免 CI 日志二次泄露。守卫自身有测试：`node --test tools/privacy-guard.test.mjs`。
-- **已知覆盖缺口（Python oracle 已归档，必须补 C# 测试）**：门户发现/恢复退避、公钥 pinning、
-  代理/PAC 守卫、更新 URL 白名单与大小/SHA/PE 校验、守护 VER 握手与 PID 复用防误杀、
-  本地 API token/Host 鉴权、Velopack 安装/升级/卸载 E2E。
+- **覆盖现状（2026-12-06：C# 自检 56 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
+  版本/产品名校验、本地 API 的 token + 回环 Host 鉴权、门户发现（重定向优先 / 跨主机拒绝 /
+  备用路径 / 无登录页返回 null）、凭据提交门槛、公钥 pinning 四个分支、代理守卫决策矩阵、
+  守护 `VER` 回执解析。
+- **仍存在的缺口**：守护 `STOP` 失败时按 pid 强制终止的"进程归属校验"（需真起子进程）、
+  门户恢复退避的端到端节奏（现在只测了单轮决策）、Velopack 安装/升级/卸载 E2E
+  （要真安装器，只能在隔离目录手动跑）。
+- **离线夹具**：`tests/CampusNetAuth.Tests/FakePortal.cs`（127.0.0.1 假门户，按路径返回预设
+  响应）。加门户/登录相关用例时优先用它，不要打真实网络。
 
 代码风格：注释写"为什么"（中文），不写复述代码的废话；不引入新依赖；不加没要求的抽象。
 
@@ -279,9 +285,8 @@ V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体
   GitHub 引用缓存，决定不 force-push 追溯；现有 tracked 文件已清理干净，后续按 §3
   红线不再新增。
 - **脱 Py 收尾（2026-12-06）**：Python 0.6.4 已归档到 `archive/python-0.6.4` 并从 `main` 删除
-  （23 个 `.py`、15,145 行、245 项单测随之退出 CI）。**C# 自检目前只有 26 项，覆盖缺口见 §5**，
-  下一版起优先补：门户发现/恢复退避、pinning、代理守卫、更新 URL/大小/SHA/PE 校验、守护
-  VER/PID、API 鉴权、Velopack 安装与卸载 E2E。查旧行为：
+  （23 个 `.py`、15,145 行、245 项单测随之退出 CI）。C# 自检已从 26 项补到 56 项，覆盖
+  更新校验、API 鉴权、门户发现/pinning、代理决策、守护 VER；剩余缺口见 §5。查旧行为：
   `git show archive/python-0.6.4:tests/test_core.py`（标签同时保存了 build/smoke 脚本）。
 - **P2 大件未做**：`IconRenderer` 的资产导出尚无视觉回归测试（改 icon.html 后靠肉眼比对
   `splash.png` / `app-256.png`）；`build_green.ps1` 保留为开发应急构建，不随 Release 发布。

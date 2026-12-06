@@ -6,8 +6,8 @@ using System.Text.Json.Nodes;
 
 public static class RsaGoldenTests
 {
-    private const string Exp = "10001";
-    private const string Mod =
+    internal const string Exp = "10001";
+    internal const string Mod =
         "9c2899b8ceddf9beafad2db8e431884a79fd9b9c881e459c0e1963984779d66" +
         "12222cee814593cc458845bbba42b2d3474c10b9d31ed84f256c6e3a1c795e68" +
         "e18585b84650076f122e763289a4bcb0de08762c3ceb591ec44d764a69817318" +

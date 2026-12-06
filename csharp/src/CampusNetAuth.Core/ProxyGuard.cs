@@ -122,27 +122,35 @@ public static class ProxyGuard
     {
         try
         {
-            var mode = cfg.GetString("proxy_guard", "auto").ToLowerInvariant();
-            if (mode == "off") return (true, false);
+            var mode = cfg.GetString("proxy_guard", "auto");
+            if (string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase)) return (true, false);
 
+            // onCampus = null 表示显式动作（界面/CLI 按钮），不看门户可达性
+            bool? onCampus = null;
             if (client != null)
             {
-                bool onCampus;
                 try { onCampus = client.PortalReachable(); }
                 catch { onCampus = false; }
-                if (!onCampus)
-                {
-                    var st = GetState();
-                    if (!st.Active) return (true, false);
-                    if (LocalEndpointAlive(st.Server) != false)
-                    {
-                        Log.Debug("校外的系统代理仍可用（端口有监听或无法判断），跳过代理守卫");
-                        return (true, false);
-                    }
-                    reason += "（校外死代理）";
-                }
             }
 
+            var active = false;
+            bool? alive = null;
+            if (onCampus == false)
+            {
+                var st = GetState();
+                active = st.Active;
+                alive = active ? LocalEndpointAlive(st.Server) : null;
+            }
+
+            var (disable, offCampusDeadProxy) = Decide(mode, onCampus, active, alive);
+            if (!disable)
+            {
+                if (onCampus == false && active)
+                    Log.Debug("校外的系统代理仍可用（端口有监听或无法判断），跳过代理守卫");
+                return (true, false);
+            }
+
+            if (offCampusDeadProxy) reason += "（校外死代理）";
             var (ok, changed, _) = Disable(reason);
             return (ok, changed);
         }
@@ -151,6 +159,26 @@ public static class ProxyGuard
             Log.Debug("代理守卫失败（已忽略）: {0}", e.Message);
             return (false, false);
         }
+    }
+
+    /// <summary>
+    /// 代理守卫的决策部分（纯函数，便于离线测试）：
+    ///   off            → 不碰
+    ///   显式动作        → 关（onCampus 为 null）
+    ///   校园网内        → 关（代理多半因未认证连不通节点）
+    ///   校外 + 无代理    → 不碰
+    ///   校外 + 代理活着  → 不碰（可能是用户上网的依靠）
+    ///   校外 + 死代理    → 关
+    /// </summary>
+    public static (bool Disable, bool OffCampusDeadProxy) Decide(
+        string mode, bool? onCampus, bool proxyActive, bool? endpointAlive)
+    {
+        if (string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase)) return (false, false);
+        if (onCampus == null) return (true, false);
+        if (onCampus == true) return (true, false);
+        if (!proxyActive) return (false, false);
+        if (endpointAlive != false) return (false, false);
+        return (true, true);
     }
 
     public static List<(string Host, int Port)> Endpoints(string server)

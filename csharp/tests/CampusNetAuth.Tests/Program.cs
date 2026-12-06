@@ -161,6 +161,42 @@ public static class Program
         Run("守护手动停止标记", DaemonGuardTests.ManualStopMarker);
         Run("凭据格式（Python 头/旧裸格式）", CredentialStoreTests.PythonHeaderAndLegacyRaw);
 
+        // ---- 覆盖缺口补齐（2026-12-06）：更新 / API / 门户 / pinning / 代理 / 守护握手 ----
+        Run("更新资产 URL 白名单", UpdateSecurityTests.AllowedUrls);
+        Run("更新包校验（大小/SHA/PE/产品名/版本）", UpdateSecurityTests.DownloadValidation);
+        Run("PE 版本读取（非 PE 文件）", UpdateSecurityTests.PeVersionRejectsGarbage);
+        Run("发布说明版本号白名单", UpdateSecurityTests.ReleaseNotesVersionGuard);
+
+        Run("API 鉴权（缺 token）", ApiAuthTests.RejectsMissingToken);
+        Run("API 鉴权（错 token）", ApiAuthTests.RejectsWrongToken);
+        Run("API 鉴权（伪造 Host）", ApiAuthTests.RejectsForeignHost);
+        Run("API 鉴权（正确 token 放行）", ApiAuthTests.AllowsAuthorizedRequest);
+        Run("API 鉴权（根页 token）", ApiAuthTests.RootPageNeedsToken);
+        Run("API 未知路径 404", ApiAuthTests.UnknownPathIs404);
+
+        Run("门户发现（跟随重定向）", PortalDiscoveryTests.FollowsRedirectFirst);
+        Run("门户发现（拒绝跨主机重定向）", PortalDiscoveryTests.RejectsCrossHostRedirect);
+        Run("门户发现（备用路径）", PortalDiscoveryTests.FallsBackToKnownPaths);
+        Run("门户发现（无登录页返回 null）", PortalDiscoveryTests.ReturnsNullWhenNoLoginPage);
+        Run("门户发现（已在线不打门户）", PortalDiscoveryTests.SkipsWhenAlreadyOnline);
+        Run("凭据门槛（无 query 的登录页）", PortalDiscoveryTests.RejectsLoginPageWithoutQuery);
+        Run("凭据门槛（加密页缺公钥）", PortalDiscoveryTests.RejectsEncryptedPageWithoutKeys);
+        Run("凭据门槛（完整加密页放行）", PortalDiscoveryTests.AcceptsCompleteEncryptedPage);
+        Run("pinning（指纹变化拒绝）", PortalDiscoveryTests.PinningRejectsChangedFingerprint);
+        Run("pinning（突然明文拒绝）", PortalDiscoveryTests.PinningRejectsSuddenPlaintext);
+        Run("pinning（可关闭）", PortalDiscoveryTests.PinningCanBeDisabled);
+        Run("pinning（首次成功落指纹）", PortalDiscoveryTests.PinningAnchorsOnFirstSuccess);
+        Run("pinning（不改写已有锚点）", PortalDiscoveryTests.PinningKeepsExistingAnchor);
+
+        Run("代理守卫（决策矩阵）", ProxyGuardTests.DecisionMatrix);
+        Run("代理守卫（PAC/ProxyServer 解析）", ProxyGuardTests.EndpointParsing);
+
+        Run("守护 VER 回执（版本+路径）", DaemonProtocolTests.VerReplyParsesVersionAndPath);
+        Run("守护 VER 回执（无路径）", DaemonProtocolTests.VerReplyWithoutPath);
+        Run("守护 VER 回执（旧版无回执）", DaemonProtocolTests.VerReplyEmptyMeansLegacy);
+        Run("守护 VER 回执（乱回执）", DaemonProtocolTests.VerReplyGarbage);
+        Run("守护 VER 回执（截断详情）", DaemonProtocolTests.VerReplyTruncatesDetail);
+
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
             ? $"===== 全部通过（{_passed} 项）====="

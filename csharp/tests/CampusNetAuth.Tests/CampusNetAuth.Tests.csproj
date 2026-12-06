@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\CampusNetAuth.Core\CampusNetAuth.Core.csproj" />
+    <ProjectReference Include="..\..\src\CampusNetAuth.App\CampusNetAuth.App.csproj" />
   </ItemGroup>
 
 </Project>

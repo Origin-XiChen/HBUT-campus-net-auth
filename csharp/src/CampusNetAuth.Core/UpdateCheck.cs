@@ -229,6 +229,30 @@ public static class UpdateCheck
         return ((now ?? Utils.Now()) - checkedAt >= interval, info);
     }
 
+    /// <summary>
+    /// 下载完成后的校验：大小 / SHA256 / PE 版本 / ProductName / 版本递增。
+    /// 返回空串表示通过；否则返回给用户看的失败原因（与日志、界面文案一致）。
+    /// 抽成纯函数是为了能离线测全部分支——真实下载路径要访问 GitHub，无法进自检。
+    /// </summary>
+    public static string ValidateDownloaded(
+        long got, long expectSize, string? actualSha, string expectSha,
+        (string? Version, string? Product)? pe, string? current = null)
+    {
+        if (expectSize > 0 && got != expectSize)
+            return $"大小不符（收到 {got} / 应为 {expectSize} 字节）";
+        if (!string.IsNullOrEmpty(expectSha)
+            && !string.Equals(actualSha, expectSha, StringComparison.OrdinalIgnoreCase))
+            return "SHA256 校验失败（下载可能损坏或被篡改）";
+        if (pe?.Version == null)
+            return "下载的文件没有版本信息，可能不是有效的程序文件";
+        if (pe.Value.Product != null && pe.Value.Product != AppInfo.AppName)
+            return $"该文件的 ProductName 是 {pe.Value.Product}，不是 {AppInfo.AppName}";
+        var baseline = current ?? AppInfo.Version;
+        if (!AppInfo.IsNewer(pe.Value.Version, baseline))
+            return $"下载的版本 {pe.Value.Version} 不高于当前 {baseline}";
+        return "";
+    }
+
     /// <summary>下载更新资产并校验（大小/SHA256/PE 版本/ProductName），不执行文件。</summary>
     public static (string? Path, string Error) DownloadAsset(JsonObject info, string? dest = null)
     {
@@ -268,23 +292,15 @@ public static class UpdateCheck
                 dst.Flush(true);
             }
 
-            if (expectSize > 0 && got != expectSize)
-                throw new Exception($"大小不符（收到 {got} / 应为 {expectSize} 字节）");
-            if (expectSha.Length > 0)
-            {
-                var actual = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
-                if (actual != expectSha) throw new Exception("SHA256 校验失败（下载可能损坏或被篡改）");
-            }
-
-            var info2 = Upgrade.PeVersion(part);
-            if (info2?.Version == null) throw new Exception("下载的文件没有版本信息，可能不是有效的程序文件");
-            if (info2.Value.Product != null && info2.Value.Product != AppInfo.AppName)
-                throw new Exception($"该文件的 ProductName 是 {info2.Value.Product}，不是 {AppInfo.AppName}");
-            if (!AppInfo.IsNewer(info2.Value.Version, AppInfo.Version))
-                throw new Exception($"下载的版本 {info2.Value.Version} 不高于当前 {AppInfo.Version}");
+            var actualSha = expectSha.Length > 0
+                ? Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant()
+                : "";
+            var pe = Upgrade.PeVersion(part);
+            var error = ValidateDownloaded(got, expectSize, actualSha, expectSha, pe);
+            if (error.Length > 0) throw new Exception(error);
 
             File.Move(part, dest, overwrite: true);
-            Log.Info("更新包已下载并校验通过：v{0}（{1} 字节）", info2.Value.Version, got);
+            Log.Info("更新包已下载并校验通过：v{0}（{1} 字节）", pe!.Value.Version, got);
             return (dest, "");
         }
         catch (Exception e)
