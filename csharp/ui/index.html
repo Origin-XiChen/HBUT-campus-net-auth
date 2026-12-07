@@ -677,6 +677,46 @@ input{font-family:inherit;font-size:inherit}
           </div>
 
           <div class="card">
+            <div class="card-head">
+              <div class="card-head-main">
+                <div class="card-title">通知</div>
+                <div class="card-sub">按类别开关右下角横幅与系统气泡；关掉后仍写入日志</div>
+              </div>
+              <div class="switch" id="swNotifyEnabled"></div>
+            </div>
+            <div class="comp-row" style="margin-top:12px">
+              <div class="comp-info">
+                <div class="comp-name">认证成功</div>
+                <div class="comp-sub">连上网时的「网络已连接」</div>
+              </div>
+              <div class="switch" id="swNotifyAuthOk"></div>
+            </div>
+            <div class="comp-row">
+              <div class="comp-info">
+                <div class="comp-name">认证异常</div>
+                <div class="comp-sub">登录失败、需要人工认证、残留会话自愈</div>
+              </div>
+              <div class="switch" id="swNotifyAuthError"></div>
+            </div>
+            <div class="comp-row">
+              <div class="comp-info">
+                <div class="comp-name">版本更新</div>
+                <div class="comp-sub">发现新版本、升级完成</div>
+              </div>
+              <div class="switch" id="swNotifyUpdate"></div>
+            </div>
+            <div class="comp-row">
+              <div class="comp-info">
+                <div class="comp-name">维护提示</div>
+                <div class="comp-sub">导入旧版配置、清理旧目录</div>
+              </div>
+              <div class="switch" id="swNotifyMaintenance"></div>
+            </div>
+            <div class="hint" id="notifyHint" style="margin-top:8px">
+              总开关关闭后全部静音；「通知测试」不受开关限制，可随时验证通道是否正常</div>
+          </div>
+
+          <div class="card">
             <div class="card-title">工具箱</div>
             <div class="card-sub">原 .bat 已全部内置；一键体检会短暂断网</div>
             <div class="tools-grid">
@@ -1431,9 +1471,54 @@ $('#swProxyGuard').onclick = async () => {
     load();
   }
 };
+/* ---- 通知开关：写 config.json 的 notify，守护/界面下一次发通知时生效 ---- */
+const notifyDefaults = {enabled:true, auth_ok:true, auth_error:true, update:true, maintenance:true};
+let notifyState = Object.assign({}, notifyDefaults);
+const notifyKeys = {
+  swNotifyEnabled: 'enabled',
+  swNotifyAuthOk: 'auth_ok',
+  swNotifyAuthError: 'auth_error',
+  swNotifyUpdate: 'update',
+  swNotifyMaintenance: 'maintenance',
+};
+function paintNotify(n){
+  const src = Object.assign({}, notifyDefaults, n || {});
+  notifyState = src;
+  for (const [id, key] of Object.entries(notifyKeys)){
+    const el = $('#' + id);
+    if (el) el.classList.toggle('on', !!src[key]);
+  }
+}
+for (const [id, key] of Object.entries(notifyKeys)){
+  $('#' + id).onclick = async () => {
+    const el = $('#' + id);
+    if (!beginSwitch(el)) return;
+    const prev = notifyState[key];
+    const want = !prev;
+    const next = Object.assign({}, notifyState);
+    next[key] = want;
+    try {
+      const r = await post('/api/config', {notify: next});
+      if (r && r.ok){
+        notifyState = next;
+        endSwitch(el, want);
+        toast(want ? '已开启该类通知' : '已关闭该类通知');
+        load();
+      } else {
+        endSwitch(el, prev);
+        toast('保存失败', 3200);
+        load();
+      }
+    } catch(e){
+      endSwitch(el, prev);
+      toast('保存失败：' + e, 3200);
+      load();
+    }
+  };
+}
+
 $('#btnProxyOff').onclick = async () => {
-  const btn = $('#btnProxyOff');
-  if (btn.disabled) return;
+  const btn = $('#btnProxyOff');  if (btn.disabled) return;
   busy(true, btn, '处理中…');
   try {
     const r = await post('/api/proxy/off', {});
@@ -1505,6 +1590,9 @@ async function load(){
   $('#proxyBackupHint').textContent = pb
     ? ('已记录 ' + (pb.t || '') + ' 关闭前的设置，可一键恢复')
     : (px.active ? '关闭前会自动备份原设置' : '');
+
+  /* ---- 通知开关：等后台结果时不要被轮询覆盖中间态 ---- */
+  if (!$('#swNotifyEnabled').classList.contains('pending')) paintNotify(st.cfg && st.cfg.notify);
 
   const stD = $('#stDaemon');
   stD.textContent = st.daemon ? '运行中' : '已停止';

@@ -13,6 +13,12 @@ public static class Config
         "logout_pause",
     };
 
+    /// <summary>通知主题键（与 NotifyTopics 对应，新增主题要两处一起加）。</summary>
+    private static readonly string[] NotifyKeys =
+    {
+        "auth_ok", "auth_error", "update", "maintenance",
+    };
+
     public static JsonObject Defaults()
     {
         return new JsonObject
@@ -63,6 +69,14 @@ public static class Config
             ["proxy_guard"] = "auto",
             ["update_mirror"] = "github",
             ["log_level"] = "INFO",
+            ["notify"] = new JsonObject
+            {
+                ["enabled"] = true,
+                ["auth_ok"] = true,
+                ["auth_error"] = true,
+                ["update"] = true,
+                ["maintenance"] = true,
+            },
         };
     }
 
@@ -230,6 +244,12 @@ public static class Config
         // 镜像 id 只在已知列表内保留，未知/空值一律回落直连
         cfg["update_mirror"] = UpdateMirrors.Find(cfg.GetString("update_mirror"))?.Id
                                ?? UpdateMirrors.Direct.Id;
+
+        // 通知开关：只保留已知主题键；非布尔值按默认 true（脏配置不该把提醒全静音）
+        var raw = cfg["notify"] as JsonObject ?? new JsonObject();
+        var notify = new JsonObject { ["enabled"] = raw.GetBool("enabled", true) };
+        foreach (var key in NotifyKeys) notify[key] = raw.GetBool(key, true);
+        cfg["notify"] = notify;
 
         return cfg;
     }

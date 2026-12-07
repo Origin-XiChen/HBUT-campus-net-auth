@@ -260,6 +260,7 @@ public static class Daemon
                 {
                     Kind = NotifyKind.Success,
                     Position = NotifyPosition.BottomRight,
+                    Topic = NotifyTopics.Update,
                     Title = "发现新版本 v" + latest,
                     Message = "点击横幅打开主界面查看更新公告",
                     AutoCloseSeconds = 30,
@@ -606,7 +607,8 @@ public static class Daemon
                             if (staleStreak >= 3 && !staleNotified)
                             {
                                 staleNotified = true;
-                                Notify.System("校园网认证异常", "门户返回成功但会话未建立（残留会话），已自动清理并重试");
+                                Notify.System("校园网认证异常", "门户返回成功但会话未建立（残留会话），已自动清理并重试",
+                                    10, true, NotifyTopics.AuthError);
                             }
                             if (Wait(listener, interval) == "STOP") return 0;
                             continue;
@@ -614,6 +616,7 @@ public static class Daemon
                         Notify.Custom(new NotifyRequest
                         {
                             Kind = NotifyKind.Success,
+                            Topic = NotifyTopics.AuthOk,
                             Title = "网络已连接",
                             Message = "校园网认证成功",
                             Context = Diagnostic(cfg),
@@ -646,6 +649,7 @@ public static class Daemon
                             Notify.Custom(new NotifyRequest
                             {
                                 Kind = NotifyKind.Error,
+                                Topic = NotifyTopics.AuthError,
                                 Title = "需要人工认证",
                                 Message = blocked,
                                 Context = Diagnostic(cfg),
@@ -684,6 +688,7 @@ public static class Daemon
                         Notify.Custom(new NotifyRequest
                         {
                             Kind = NotifyKind.Error,
+                            Topic = NotifyTopics.AuthError,
                             Title = "认证失败",
                             Message = display,
                             Context = Diagnostic(cfg),
@@ -776,6 +781,7 @@ public static class Daemon
                     Notify.Custom(new NotifyRequest
                     {
                         Kind = NotifyKind.Success,
+                        Topic = NotifyTopics.Test,
                         Title = "通知测试",
                         Message = "守护进程自绘横幅正常",
                         Context = Diagnostic(Config.Load()),
@@ -790,6 +796,7 @@ public static class Daemon
                     Notify.Custom(new NotifyRequest
                     {
                         Kind = NotifyKind.Error,
+                        Topic = NotifyTopics.Test,
                         Title = "认证失败（测试）",
                         Message = "门户登录页已启用验证码，无法自动认证",
                         Context = "门户 10.0.0.1:80 · 学号 1234567890 · 运营商 自动",

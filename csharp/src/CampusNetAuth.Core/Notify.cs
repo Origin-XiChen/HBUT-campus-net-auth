@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
 
 namespace CampusNetAuth;
 
@@ -16,11 +17,27 @@ public enum NotifyPosition
     BottomLeft,
 }
 
+/// <summary>
+/// 通知主题：用户在「通知」卡片里逐类开关，键名直接对应 config.json 的 notify.*。
+/// 新增主题必须在 Config.Sanitize 的 NotifyKeys 里登记，否则读不到默认值。
+/// </summary>
+public static class NotifyTopics
+{
+    /// <summary>主动「通知测试」：永远不受开关限制，否则关掉开关就没法验证通道。</summary>
+    public const string Test = "test";
+    public const string AuthOk = "auth_ok";
+    public const string AuthError = "auth_error";
+    public const string Update = "update";
+    public const string Maintenance = "maintenance";
+}
+
 /// <summary>自定义右下角横幅/错误卡（由 App 层的 NotificationUi 绘制）。</summary>
 public sealed class NotifyRequest
 {
     public NotifyKind Kind { get; init; } = NotifyKind.Info;
     public NotifyPosition Position { get; init; } = NotifyPosition.BottomRight;
+    /// <summary>通知主题（见 <see cref="NotifyTopics"/>）；空串表示不受开关限制。</summary>
+    public string Topic { get; init; } = "";
     public string Title { get; init; } = "";
     public string Message { get; init; } = "";
     public string? Context { get; init; }
@@ -50,6 +67,25 @@ public static class Notify
     /// <summary>App 层注册的自绘横幅处理器（守护进程与界面进程都能用）。</summary>
     public static Action<NotifyRequest>? CustomHandler;
 
+    /// <summary>
+    /// 通知开关判定：topic 为空或 test 一律放行；总开关关闭时除 test 外全部静音。
+    /// 配置缺失/读取失败按"放行"处理——通知只是辅助功能，不能因为配置坏了就吞掉提醒。
+    /// </summary>
+    public static bool Allows(string? topic)
+    {
+        if (string.IsNullOrEmpty(topic) || topic == NotifyTopics.Test) return true;
+        try
+        {
+            if (Config.Load()["notify"] is not JsonObject notify) return true;
+            if (!notify.GetBool("enabled", true)) return false;
+            return notify.GetBool(topic, true);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     /// <summary>直接弹一条系统气泡（走临时图标通道，按 NIIF_NOSOUND 静音）。</summary>
     public static void Balloon(string title, string message, int timeout)
     {
@@ -62,6 +98,7 @@ public static class Notify
 
     public static bool Custom(NotifyRequest request)
     {
+        if (!Allows(request.Topic)) return false;
         try
         {
             var handler = CustomHandler;
@@ -81,8 +118,14 @@ public static class Notify
         }
     }
 
-    public static bool System(string title, string message, int timeout = 10, bool dedup = true)
+    public static bool System(string title, string message, int timeout = 10, bool dedup = true,
+        string topic = "")
     {
+        if (!Allows(topic))
+        {
+            Log.Debug("通知已按设置忽略：{0} - {1}", topic, title);
+            return false;
+        }
         try
         {
             if (dedup)

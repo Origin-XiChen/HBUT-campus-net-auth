@@ -111,7 +111,8 @@ public static class LegacyCleanup
             }
 
             EventLog.Record("legacy_cleanup", "旧版目录：" + detail);
-            Notify.System("校园网无感认证", "已导入旧版配置并清理旧目录（可在回收站恢复）", 6);
+            Notify.System("校园网无感认证", "已导入旧版配置并清理旧目录（可在回收站恢复）", 6,
+                true, NotifyTopics.Maintenance);
             Log.Info("旧版目录已清理：{0}（{1}）", dir, detail);
             return (true, detail);
         }

@@ -110,7 +110,7 @@ public sealed class ApiServer : IDisposable
                 var cfg = Config.Load();
                 foreach (var kv in data)
                 {
-                    if (kv.Key is "username" or "service" or "proxy_guard"
+                    if (kv.Key is "username" or "service" or "proxy_guard" or "notify"
                         or "interval" or "offline_interval" or "retry_interval"
                         or "max_interval" or "timeout")
                         cfg[kv.Key] = kv.Value?.DeepClone();
@@ -257,6 +257,7 @@ public sealed class ApiServer : IDisposable
                     uiOk = Notify.Custom(new NotifyRequest
                     {
                         Kind = NotifyKind.Success,
+                        Topic = NotifyTopics.Test,
                         Title = "通知测试",
                         Message = "界面进程自绘横幅正常",
                         AutoCloseSeconds = 6,
@@ -591,14 +592,14 @@ public sealed class ApiServer : IDisposable
             try { File.Delete(path); } catch { }
             return "升级失败：" + msg;
         }
-        Notify.System("校园网无感认证", msg);
+        Notify.System("校园网无感认证", msg, 10, true, NotifyTopics.Update);
         return msg;
     }
 
     private string UpgradeTask()
     {
         var (ok, msg) = Upgrade.Apply();
-        if (ok) Notify.System("校园网无感认证", msg);
+        if (ok) Notify.System("校园网无感认证", msg, 10, true, NotifyTopics.Update);
         return msg;
     }
 

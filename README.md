@@ -165,6 +165,7 @@ HBUT-campus-net-auth/
 | `pin_pubkey` | `true` | 门户公钥 pinning（TOFU）：首次登录成功后记住门户 RSA 公钥指纹，之后指纹变化或门户突然不要求加密都会**拒绝发送凭据**；学校换密钥时删 `state.json` 的 `portal_pubkey_fp` 重新锚定 |
 | `proxy_guard` | `auto` | 系统代理守卫：`auto` 认证前检测到系统代理就按"校园网内一律关 / 校外只关死代理"处理；`off` 完全不碰代理设置 |
 | `log_level` | `INFO` | 日志级别 |
+| `notify` | 全开 | 通知开关：`enabled` 总开关，另有 `auth_ok` / `auth_error` / `update` / `maintenance` 四类；关闭后不再弹右下角横幅与系统气泡，日志照常记录（「通知测试」不受限制） |
 
 密码**不写进** `config.json`，单独用 **Windows DPAPI** 加密存 `cred.bin`，
 只有当前 Windows 用户能解密，换用户/换机器自动失效。
