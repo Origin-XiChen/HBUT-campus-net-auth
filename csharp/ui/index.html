@@ -165,9 +165,10 @@ input{font-family:inherit;font-size:inherit}
   flex-wrap:wrap}
 .setting-row{display:flex;align-items:center;justify-content:space-between;
   gap:16px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
-/* 通知开关：宽卡内按列排，避免四行把左边的短卡挤出大片空白 */
-.notify-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
-  gap:0 22px}
+/* 通知开关：宽卡内两列排布。窗口最小宽度 980 时内容区约 760，
+   四列会把说明挤成两行（240 以下就开始折），两列才留得住一行。 */
+.notify-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:0 26px}
 .notify-item{display:flex;align-items:center;gap:12px;padding:12px 0;
   border-top:1px solid var(--border)}
 @media (max-width:900px){
