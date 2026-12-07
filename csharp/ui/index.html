@@ -165,9 +165,15 @@ input{font-family:inherit;font-size:inherit}
   flex-wrap:wrap}
 .setting-row{display:flex;align-items:center;justify-content:space-between;
   gap:16px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
+/* 通知开关：宽卡内按列排，避免四行把左边的短卡挤出大片空白 */
+.notify-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:0 22px}
+.notify-item{display:flex;align-items:center;gap:12px;padding:12px 0;
+  border-top:1px solid var(--border)}
 @media (max-width:900px){
   .page-grid{grid-template-columns:1fr}
   .card-wide{grid-column:auto}
+  .notify-grid{grid-template-columns:1fr 1fr}
 }
 
 /* ---------- 表单 ---------- */
@@ -653,6 +659,47 @@ input{font-family:inherit;font-size:inherit}
             </details>
           </div>
 
+          <div class="card card-wide">
+            <div class="card-head">
+              <div class="card-head-main">
+                <div class="card-title">通知</div>
+                <div class="card-sub">按类别开关右下角横幅与系统气泡；关掉后仍写入日志，
+                  「通知测试」不受开关限制</div>
+              </div>
+              <div class="switch" id="swNotifyEnabled"></div>
+            </div>
+            <div class="notify-grid" style="margin-top:14px">
+              <div class="notify-item">
+                <div class="comp-info">
+                  <div class="comp-name">认证成功</div>
+                  <div class="comp-sub">连上网时的「网络已连接」</div>
+                </div>
+                <div class="switch" id="swNotifyAuthOk"></div>
+              </div>
+              <div class="notify-item">
+                <div class="comp-info">
+                  <div class="comp-name">认证异常</div>
+                  <div class="comp-sub">登录失败、需人工、残留会话</div>
+                </div>
+                <div class="switch" id="swNotifyAuthError"></div>
+              </div>
+              <div class="notify-item">
+                <div class="comp-info">
+                  <div class="comp-name">版本更新</div>
+                  <div class="comp-sub">发现新版本、升级完成</div>
+                </div>
+                <div class="switch" id="swNotifyUpdate"></div>
+              </div>
+              <div class="notify-item">
+                <div class="comp-info">
+                  <div class="comp-name">维护提示</div>
+                  <div class="comp-sub">导入旧版配置、清理旧目录</div>
+                </div>
+                <div class="switch" id="swNotifyMaintenance"></div>
+              </div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <div class="card-head-main">
@@ -674,46 +721,6 @@ input{font-family:inherit;font-size:inherit}
               <button class="btn btn-ghost" id="btnProxyRestore">恢复关闭前的设置</button>
             </div>
             <div class="hint" id="proxyBackupHint" style="margin-top:8px"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <div class="card-head-main">
-                <div class="card-title">通知</div>
-                <div class="card-sub">按类别开关右下角横幅与系统气泡；关掉后仍写入日志</div>
-              </div>
-              <div class="switch" id="swNotifyEnabled"></div>
-            </div>
-            <div class="comp-row" style="margin-top:12px">
-              <div class="comp-info">
-                <div class="comp-name">认证成功</div>
-                <div class="comp-sub">连上网时的「网络已连接」</div>
-              </div>
-              <div class="switch" id="swNotifyAuthOk"></div>
-            </div>
-            <div class="comp-row">
-              <div class="comp-info">
-                <div class="comp-name">认证异常</div>
-                <div class="comp-sub">登录失败、需要人工认证、残留会话自愈</div>
-              </div>
-              <div class="switch" id="swNotifyAuthError"></div>
-            </div>
-            <div class="comp-row">
-              <div class="comp-info">
-                <div class="comp-name">版本更新</div>
-                <div class="comp-sub">发现新版本、升级完成</div>
-              </div>
-              <div class="switch" id="swNotifyUpdate"></div>
-            </div>
-            <div class="comp-row">
-              <div class="comp-info">
-                <div class="comp-name">维护提示</div>
-                <div class="comp-sub">导入旧版配置、清理旧目录</div>
-              </div>
-              <div class="switch" id="swNotifyMaintenance"></div>
-            </div>
-            <div class="hint" id="notifyHint" style="margin-top:8px">
-              总开关关闭后全部静音；「通知测试」不受开关限制，可随时验证通道是否正常</div>
           </div>
 
           <div class="card">
