@@ -49,7 +49,7 @@
 > 1.0.0 起为 C# 实现（`csharp/`），构建、自检与打包说明见 [csharp/README.md](csharp/README.md)。
 
 > **声明**：本仓库代码全部由 AI 编写，阅读源码时请谨慎（你可能会感到红温）。
-> 参与 AI：**DeepSeek V4.1 Flash + DeepSeek V4 Flash**（主要代码）· **DeepSeek V4 Pro**（精细修理）· **Hy4 Preview**（部分精细修理）
+> 参与 AI：**DeepSeek V4.1 Flash**（主要代码）
 
 ---
 
