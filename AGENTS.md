@@ -63,6 +63,9 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 - **自启** = HKCU `...\CurrentVersion\Run` 值 `CampusNetAuth` = `"<exe>" daemon`。
 - **界面**：WebView2 + 本地 HTTP，`/api/*` 需 `X-CNA-Token` 且 Host 必须回环；
   WebView2 Runtime 缺失时只弹提示（`MainForm.cs:403`），没有第二套界面。
+  四个页签：连接与账号 / 开机认证 / 自动化与维护 / 状态与日志。
+  **「开机认证」目前只有界面**：`/api/service/*` 是占位实现（返回 `not_installed`），
+  点「启用」会进入带黄色横幅的预览仪表盘，服务组件计划放到 1.2.0。
 - **数据**：安装版 `%APPDATA%\CampusNetAuth`；开发/绿色版在 exe 同目录；`CNA_DATA_DIR` 可覆盖。
 - **版本单一来源**：`App.csproj` 与 `Setup.csproj` 的 `<Version>`（两处必须一致）。
 - **必须保留的兼容契约**：`DPAPI\x01` 与旧裸 DPAPI 凭据、state 合并写/原子写/fail-open、

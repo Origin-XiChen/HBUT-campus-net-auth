@@ -1,0 +1,70 @@
+namespace CampusNetAuth.Tests;
+
+using System.Net.Http;
+using System.Text.Json.Nodes;
+using CampusNetAuth.App;
+
+/// <summary>
+/// 界面新增的「开机认证」页与「运行状况」卡片依赖两个只读接口：
+/// `/api/service/status`（决定显示大按钮还是仪表盘）与 `/api/status` 里的 stats。
+/// </summary>
+public static class ServiceUiTests
+{
+    private static HttpClient Client() =>
+        new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
+
+    private static JsonObject Get(ApiServer server, string path)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{server.Port}{path}");
+        req.Headers.TryAddWithoutValidation("X-CNA-Token", server.Token);
+        using var http = Client();
+        var text = http.Send(req).Content.ReadAsStringAsync().Result;
+        return JsonNode.Parse(text) as JsonObject ?? new JsonObject();
+    }
+
+    /// <summary>本版本还没带服务组件：必须明确回 not_installed + supported=false。</summary>
+    public static void ServiceStatusIsNotInstalled()
+    {
+        using var server = new ApiServer(firstDeploy: false, foreignFiles: new List<string>());
+        server.Start();
+
+        var r = Get(server, "/api/service/status");
+        Assert.Equal("not_installed", r["state"]?.GetValue<string>() ?? "", "应报告未安装");
+        Assert.False(r["supported"]?.GetValue<bool>() ?? true, "应标记为当前版本不支持");
+        var reason = r["reason"]?.GetValue<string>() ?? "";
+        Assert.Contains("尚未随本版本提供", reason, "应说明原因，便于界面提示");
+    }
+
+    /// <summary>安装/卸载/重启在组件缺失时都必须"如实失败"，不能假装成功。</summary>
+    public static void ServiceActionsFailHonestly()
+    {
+        using var server = new ApiServer(firstDeploy: false, foreignFiles: new List<string>());
+        server.Start();
+        using var http = Client();
+
+        foreach (var path in new[] { "/api/service/install", "/api/service/uninstall", "/api/service/restart" })
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{server.Port}{path}")
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"),
+            };
+            req.Headers.TryAddWithoutValidation("X-CNA-Token", server.Token);
+            var r = JsonNode.Parse(http.Send(req).Content.ReadAsStringAsync().Result) as JsonObject;
+            Assert.False(r?["ok"]?.GetValue<bool>() ?? true, path + " 不应报成功");
+            Assert.Contains("尚未随本版本提供",
+                r?["message"]?.GetValue<string>() ?? "", path + " 应给出可读原因");
+        }
+    }
+
+    /// <summary>「运行状况」卡片读 stats，接口必须始终给出这一段（没有历史时为空对象）。</summary>
+    public static void StatusExposesStats()
+    {
+        using var server = new ApiServer(firstDeploy: false, foreignFiles: new List<string>());
+        server.Start();
+
+        var st = Get(server, "/api/status");
+        Assert.True(st["stats"] is JsonObject,
+            "status 应包含 stats 对象；error=" + (st["error"]?.ToString() ?? ""));
+        Assert.True(st["events"] is JsonArray, "status 仍应包含 events（仪表盘复用）");
+    }
+}

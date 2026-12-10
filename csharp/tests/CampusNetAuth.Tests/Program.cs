@@ -227,6 +227,10 @@ public static class Program
         Run("通知开关（补全缺失段）", NotifySettingsTests.SanitizeAddsMissingSection);
         Run("通知开关（API 持久化）", NotifySettingsTests.ApiPersistsNotifySettings);
 
+        Run("服务页接口（未安装态）", ServiceUiTests.ServiceStatusIsNotInstalled);
+        Run("服务页接口（组件缺失如实失败）", ServiceUiTests.ServiceActionsFailHonestly);
+        Run("服务页接口（status 暴露 stats）", ServiceUiTests.StatusExposesStats);
+
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
             ? $"===== 全部通过（{_passed} 项）====="

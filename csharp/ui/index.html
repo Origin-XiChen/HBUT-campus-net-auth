@@ -171,6 +171,25 @@ input{font-family:inherit;font-size:inherit}
   gap:0 26px}
 .notify-item{display:flex;align-items:center;gap:12px;padding:12px 0;
   border-top:1px solid var(--border)}
+/* ---------- 开机认证（实验性）：未安装时只有一颗大按钮 ---------- */
+.btn-lg{height:46px;padding:0 26px;font-size:15px;font-weight:650;
+  border-radius:var(--radius-md)}
+.svc-empty{display:flex;justify-content:center;align-items:center;
+  min-height:calc(100vh - 250px)}
+.svc-empty-card{max-width:470px;text-align:center}
+.svc-empty-badge{display:inline-block;font-size:11px;font-weight:650;
+  color:var(--primary);background:var(--primary-50);border-radius:20px;
+  padding:4px 10px;letter-spacing:.3px}
+.svc-empty-title{font-size:22px;font-weight:700;margin-top:16px;letter-spacing:.2px}
+.svc-empty-sub{font-size:13px;color:var(--muted);line-height:1.85;margin-top:10px}
+.svc-empty-card .btn{margin-top:22px}
+.svc-empty-hint{font-size:11.5px;color:var(--muted2);margin-top:14px;line-height:1.7}
+.svc-events{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.svc-ev{display:flex;gap:12px;align-items:baseline;font-size:12.5px}
+.svc-ev-t{color:var(--muted2);flex:none;width:120px;
+  font-variant-numeric:tabular-nums}
+.svc-ev-d{color:var(--text);min-width:0}
+.stat-ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:900px){
   .page-grid{grid-template-columns:1fr}
   .card-wide{grid-column:auto}
@@ -490,6 +509,11 @@ input{font-family:inherit;font-size:inherit}
           <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>
         </svg>连接与账号
       </button>
+      <button class="nav-item" data-page="svc">
+        <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l7 3v6c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V6z"/><path d="M9 12l2 2 4-4"/>
+        </svg>开机认证
+      </button>
       <button class="nav-item" data-page="auto">
         <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
@@ -563,6 +587,101 @@ input{font-family:inherit;font-size:inherit}
               <input class="input" id="inHost" placeholder="172.16.54.18:80">
             </div>
             <div class="hint">一般无需修改；自动发现失败时再手动填写 host:port</div>
+          </div>
+
+          <div class="card card-wide">
+            <div class="card-head">
+              <div class="card-head-main">
+                <div class="card-title">运行状况</div>
+                <div class="card-sub">自首次使用起累计；守护停止时数字不变</div>
+              </div>
+              <span class="comp-state" id="monDaemon">—</span>
+            </div>
+            <div class="stat-grid" style="margin-top:16px">
+              <div><div class="stat-label">认证成功</div>
+                <div class="stat-value ok" id="monOk">—</div></div>
+              <div><div class="stat-label">认证失败</div>
+                <div class="stat-value" id="monFail">—</div></div>
+              <div><div class="stat-label">自动重连</div>
+                <div class="stat-value" id="monRe">—</div></div>
+              <div><div class="stat-label">状态切换</div>
+                <div class="stat-value" id="monFlip">—</div></div>
+              <div><div class="stat-label">会话续约</div>
+                <div class="stat-value" id="monKeep">—</div></div>
+              <div><div class="stat-label">最近认证</div>
+                <div class="stat-value" id="monLast">—</div></div>
+            </div>
+            <div class="hint" id="monHint" style="margin-top:12px">
+              登录 Windows 后守护才会启动；累计数据在首次认证后出现</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 开机认证（系统服务，实验性） -->
+      <section class="page" id="page-svc">
+        <div class="page-head">
+          <div class="page-title">开机认证</div>
+          <div class="page-sub">由 Windows 服务在登录前完成认证，锁屏期间也保持在线</div>
+        </div>
+
+        <!-- 未安装：只留一颗大按钮，避免半吊子配置 -->
+        <div class="svc-empty" id="svcEmpty">
+          <div class="svc-empty-card">
+            <div class="svc-empty-badge">实验性功能</div>
+            <div class="svc-empty-title">锁屏也能自动认证</div>
+            <div class="svc-empty-sub">
+              由系统服务在登录 Windows 之前完成认证。开机后停在锁屏、<br>
+              或者一直不登录，校园网也会保持在线。
+            </div>
+            <button class="btn btn-primary btn-lg" id="btnSvcInstall">启用开机即认证</button>
+            <div class="svc-empty-hint">
+              需要一次管理员授权（UAC）· 校园网密码会以机器级方式另存一份<br>
+              服务模式下不再管理系统代理，通知会在登录后补弹
+            </div>
+          </div>
+        </div>
+
+        <!-- 已安装：仪表盘 -->
+        <div id="svcDash" style="display:none">
+          <div class="warn-bar info" id="svcPreviewBar" style="display:none;margin-bottom:14px">
+            <span>界面预览：本版本尚未包含服务组件，以下数据来自当前守护进程</span>
+          </div>
+          <div class="page-grid">
+            <div class="card card-wide">
+              <div class="card-head">
+                <div class="card-head-main">
+                  <div class="card-title-row">
+                    <span class="card-title">系统服务</span>
+                    <span class="comp-state" id="svcChip">—</span>
+                  </div>
+                  <div class="card-sub">由 Windows 服务托管：登录前启动，退出登录不中断</div>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-ghost" id="btnSvcRestart">重启服务</button>
+                  <button class="btn btn-danger" id="btnSvcUninstall">卸载服务</button>
+                </div>
+              </div>
+              <div class="stat-grid" style="margin-top:16px">
+                <div><div class="stat-label">服务状态</div>
+                  <div class="stat-value" id="svcRun">—</div></div>
+                <div><div class="stat-label">运行时长</div>
+                  <div class="stat-value" id="svcUptime">—</div></div>
+                <div><div class="stat-label">最近认证</div>
+                  <div class="stat-value" id="svcLastAuth">—</div></div>
+                <div><div class="stat-label">启动类型</div>
+                  <div class="stat-value" id="svcStartType">—</div></div>
+                <div><div class="stat-label">进程 PID</div>
+                  <div class="stat-value" id="svcPid">—</div></div>
+                <div><div class="stat-label">数据目录</div>
+                  <div class="stat-value stat-ellipsis" id="svcDataDir" title="">—</div></div>
+              </div>
+            </div>
+
+            <div class="card card-wide">
+              <div class="card-title">最近事件</div>
+              <div class="card-sub">服务进程写入的认证记录，与「状态与日志」共用同一份数据</div>
+              <div class="svc-events" id="svcEvents"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -1385,6 +1504,7 @@ document.querySelectorAll('.nav-item').forEach(btn => {
     btn.classList.add('active');
     $('#page-' + btn.dataset.page).classList.add('active');
     $('.content').scrollTop = 0;
+    if (btn.dataset.page === 'svc') loadSvc();
   };
 });
 
@@ -1525,6 +1645,119 @@ for (const [id, key] of Object.entries(notifyKeys)){
   };
 }
 
+/* ---------- 连接页下半部分：运行状况 ---------- */
+function renderMonitor(st){
+  const s = (st && st.stats) || {};
+  const v = (k) => (s[k] == null ? 0 : s[k]);
+  $('#monOk').textContent = v('login_ok');
+  $('#monFail').textContent = v('login_fail');
+  $('#monRe').textContent = v('reconnects');
+  $('#monFlip').textContent = v('state_flips');
+  $('#monKeep').textContent = v('keepalive_ok');
+
+  const evts = (st && st.events) || [];
+  const okEvt = evts.filter(e => e && e.type === 'login_ok').pop();
+  $('#monLast').textContent = okEvt && okEvt.t ? fmtStamp(okEvt.t) : '—';
+
+  const running = !!(st && st.daemon);
+  const dm = $('#monDaemon');
+  dm.textContent = running ? '守护运行中' : '守护已停止';
+  dm.className = 'comp-state ' + (running ? 'ok' : 'warn');
+  $('#monHint').textContent = running
+    ? '认证与续约次数会持续累加；完整时间线在「状态与日志」里'
+    : '守护没在跑：去「自动化 → 启动守护」；如果刚开机还停在锁屏，登录后才会启动';
+}
+
+/* ---------- 开机认证：未安装=一颗大按钮，已安装=仪表盘 ---------- */
+let svcMode = 'unknown';   // unknown | off | on | preview
+async function loadSvc(){
+  try {
+    const r = await api('/api/service/status');
+    showSvc(r && r.state === 'installed' ? 'on' : 'off');
+  } catch(e){ showSvc('off'); }
+}
+function showSvc(mode){
+  svcMode = mode;
+  $('#svcEmpty').style.display = mode === 'off' ? 'flex' : 'none';
+  $('#svcDash').style.display = mode === 'off' ? 'none' : 'block';
+  $('#svcPreviewBar').style.display = mode === 'preview' ? 'flex' : 'none';
+  // 预览态没有真实服务：重启/卸载按钮禁用，避免点了没反应
+  const preview = mode === 'preview';
+  $('#btnSvcRestart').disabled = preview;
+  $('#btnSvcUninstall').disabled = preview;
+  $('#btnSvcRestart').title = preview ? '服务组件尚未安装' : '';
+  $('#btnSvcUninstall').title = preview ? '服务组件尚未安装' : '';
+  if (mode !== 'off') fillSvc(lastSt);
+}
+function fillSvc(st){
+  const running = !!(st && st.daemon);
+  const chip = $('#svcChip');
+  chip.textContent = svcMode === 'preview' ? '未安装 · 预览'
+    : (running ? '运行中' : '已停止');
+  chip.className = 'comp-state '
+    + (svcMode === 'preview' ? 'warn' : (running ? 'ok' : 'warn'));
+  $('#svcRun').textContent = svcMode === 'preview' ? '—' : (running ? '运行中' : '已停止');
+  $('#svcRun').className = 'stat-value ' + (running ? 'ok' : 'warn');
+  $('#svcStartType').textContent = svcMode === 'preview' ? '—' : '自动';
+  $('#svcPid').textContent = (st && st.daemon_pid) ? st.daemon_pid : '—';
+  const evts = ((st && st.events) || []).slice(-4).reverse();
+  const box = $('#svcEvents');
+  if (!evts.length){ box.innerHTML = '<div class="hint">暂无事件</div>'; return; }
+  box.innerHTML = evts.map(e =>
+    '<div class="svc-ev"><span class="svc-ev-t">' + esc(fmtStamp(e.t || '')) +
+    '</span><span class="svc-ev-d">' + esc(e.msg || e.type || '') + '</span></div>').join('');
+}
+
+$('#btnSvcInstall').onclick = () => {
+  confirmDialog({
+    title: '启用「开机即认证」（实验性）',
+    okText: '启用',
+    html: '<div>由 Windows 服务在登录之前完成认证，锁屏期间也保持在线。启用前请确认：</div>'
+      + '<ul style="margin:10px 0 0 18px;padding:0">'
+      + '<li>需要一次管理员授权（UAC）</li>'
+      + '<li>校园网密码会以机器级方式另存一份，本机管理员权限的程序可解密</li>'
+      + '<li>服务模式下不再管理系统代理；通知会在你登录后补弹</li>'
+      + '</ul>'
+      + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:16px">'
+      + '<input type="checkbox" id="svcAck" style="margin-top:3px">'
+      + '<span>我了解以上取舍</span></label>',
+    onOk: async () => {
+      if (!($('#svcAck') && $('#svcAck').checked)){ toast('请先勾选「我了解」', 3200); return; }
+      try {
+        const r = await post('/api/service/install', {});
+        if (r && r.ok){ showSvc('on'); toast('系统服务已安装'); return; }
+        // 本版本还没有服务组件：进入预览，让人先看清最终形态
+        showSvc('preview');
+        toast((r && r.message) || '服务组件尚未提供', 4600);
+      } catch(e){ toast('安装失败：' + e, 3600); }
+    },
+  });
+};
+
+$('#btnSvcUninstall').onclick = () => {
+  confirmDialog({
+    title: '卸载系统服务？',
+    okText: '卸载',
+    html: '<div>卸载后不再在登录前认证，改回「登录后自动启动」。'
+      + '机器级保存的密码与会一并清除。</div>',
+    onOk: async () => {
+      try {
+        const r = await post('/api/service/uninstall', {});
+        if (r && r.ok){ showSvc('off'); toast('系统服务已卸载'); }
+        else toast((r && r.message) || '卸载失败', 4200);
+      } catch(e){ toast('卸载失败：' + e, 3600); }
+    },
+  });
+};
+
+$('#btnSvcRestart').onclick = async () => {
+  try {
+    const r = await post('/api/service/restart', {});
+    toast(r && r.ok ? '服务已重启' : ((r && r.message) || '重启失败'), 3600);
+    if (r && r.ok) loadSvc();
+  } catch(e){ toast('重启失败：' + e, 3600); }
+};
+
 $('#btnProxyOff').onclick = async () => {
   const btn = $('#btnProxyOff');  if (btn.disabled) return;
   busy(true, btn, '处理中…');
@@ -1605,6 +1838,8 @@ async function load(){
   const stD = $('#stDaemon');
   stD.textContent = st.daemon ? '运行中' : '已停止';
   stD.className = 'stat-value ' + (st.daemon ? 'ok' : '');
+  renderMonitor(st);
+  if (svcMode === 'on' || svcMode === 'preview') fillSvc(st);
   const ds = $('#daemonState');
   ds.textContent = st.daemon
     ? ('● 运行中 (PID ' + st.daemon_pid + ')'

@@ -119,6 +119,23 @@ public sealed class ApiServer : IDisposable
                 return JsonResponse(new JsonObject { ["ok"] = true });
             case "/api/connect":
                 return JsonResponse(Connect(data));
+            case "/api/service/status":
+                // 服务组件尚未随包提供；界面据此显示"未安装"大按钮而不是仪表盘
+                return JsonResponse(new JsonObject
+                {
+                    ["ok"] = true,
+                    ["state"] = "not_installed",
+                    ["supported"] = false,
+                    ["reason"] = "服务组件尚未随本版本提供（计划 1.2.0）",
+                });
+            case "/api/service/install":
+            case "/api/service/uninstall":
+            case "/api/service/restart":
+                return JsonResponse(new JsonObject
+                {
+                    ["ok"] = false,
+                    ["message"] = "服务组件尚未随本版本提供（计划 1.2.0）",
+                });
             case "/api/logout":
                 return JsonResponse(Logout());
             case "/api/log":
@@ -385,6 +402,9 @@ public sealed class ApiServer : IDisposable
             ["first_deploy"] = _firstDeploy,
             ["foreign_files"] = foreign,
             ["events"] = st["events"]?.DeepClone() ?? new JsonArray(),
+            // 必须克隆：State 的节点仍挂在它的父对象上，直接塞进响应会抛
+            // "The node already has a parent"
+            ["stats"] = StatsTotals.Load().DeepClone(),
             ["last_error"] = st["last_error"]?.DeepClone(),
             ["proxy"] = ProxyJson(proxy),
             ["proxy_guard"] = cfg.GetString("proxy_guard", "auto"),
