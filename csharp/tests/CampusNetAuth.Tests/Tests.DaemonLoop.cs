@@ -97,7 +97,7 @@ public static class DaemonLoopTests
 
             Assert.True(task.Wait(6000), "收到 STOP 应退出");
             Assert.Equal(0, exit, "正常退出码应为 0");
-            Assert.False(File.Exists(AppInfo.DaemonPidPath), "退出应清理 pid 文件");
+            Assert.False(Daemon.IsRunning(), "守护退出后不应再监听控制端口");
         }
         finally
         {

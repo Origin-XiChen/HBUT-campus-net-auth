@@ -9,6 +9,9 @@ namespace CampusNetAuth;
 /// <summary>守护进程：单例端口、控制通道（STOP/CHECK/VER/NOTIFY）、认证循环。</summary>
 public static class Daemon
 {
+    /// <summary>运行中的配置对象（CONFIG 指令就地改写它，下一轮循环即生效）。</summary>
+    private static JsonObject? _liveCfg;
+
     public static bool IsRunning()
     {
         try
@@ -336,7 +339,8 @@ public static class Daemon
     public static int Run(JsonObject cfg)
     {
         // 服务态与用户态只能有一个在跑：服务已托管时用户态守护直接退出，不抢端口也不弹通知
-        if (!AppInfo.IsServiceMode && ServiceControl.IsRunning())
+        // 先查注册表（廉价）：没装服务就不去 spawn sc.exe，避免每次启动都拖慢
+        if (!AppInfo.IsServiceMode && ServiceControl.IsInstalled() && ServiceControl.IsRunning())
         {
             Log.Info("系统服务 {0} 正在托管认证，用户态守护退出（避免双份提交凭据）",
                 ServiceControl.Name);
@@ -369,6 +373,8 @@ public static class Daemon
 
             try { State.Update(new JsonObject { ["daemon_version"] = AppInfo.Version }); } catch { }
             var client = new PortalClient(cfg);
+            // CONFIG 指令要就地修改运行中的配置：控制通道拿不到局部变量，用静态引用
+            _liveCfg = cfg;
 
             // 开机先过代理守卫（校内一律关；校外只关死代理）
             try
@@ -583,10 +589,20 @@ public static class Daemon
                     pauseLogged = 0;
 
                     Log.Info("检测到未认证，开始登录…");
+                    // 服务刚认证完、用户态守护紧接着起来时，别重复提交凭据（20 秒窗口）
+                    if (AuthGate.ShouldSkipForUser())
+                    {
+                        Log.Info("系统服务 {0} 秒内刚完成认证（归属 {1}），本轮登录取消",
+                            AuthGate.ServiceWindow, AuthGate.CurrentOwner());
+                        if (Wait(listener, interval) == "STOP") return 0;
+                        continue;
+                    }
                     var res = client.Login(username, cred, loginPage: loginPage);
                     if (res.GetString("result") == "success")
                     {
                         Bump("login_ok");
+                        // 记录这次认证由谁完成：服务态还是用户态（界面据此决定通知配色/来源）
+                        AuthGate.Mark(AppInfo.IsServiceMode ? AuthGate.Service : AuthGate.User);
                         ClearAuthIssues();
                         authClean = true;
                         if (failStreak > 0)
@@ -737,6 +753,7 @@ public static class Daemon
         }
         finally
         {
+            _liveCfg = null;
             try { listener.Stop(); } catch { }
             RemovePid();
         }
@@ -779,10 +796,7 @@ public static class Daemon
                 using var client = listener.AcceptTcpClient();
                 var stream = client.GetStream();
                 stream.ReadTimeout = 300;
-                var buffer = new byte[64];
-                var n = 0;
-                try { n = stream.Read(buffer, 0, buffer.Length); } catch { }
-                var command = Encoding.UTF8.GetString(buffer, 0, n).Trim().ToUpperInvariant();
+                var (command, arg) = ReadCommand(stream);
                 if (command == "STOP")
                 {
                     Reply(stream, "OK");
@@ -829,6 +843,17 @@ public static class Daemon
                     Reply(stream, "OK");
                     continue;
                 }
+                if (command == "SNAP")
+                {
+                    Reply(stream, SnapshotJson(_liveCfg ?? Config.Load()));
+                    continue;
+                }
+                if (command == "CONFIG")
+                {
+                    var (cfgOk, cfgMsg) = ApplyConfig(_liveCfg ?? Config.Load(), arg);
+                    Reply(stream, cfgOk ? "OK" : "ERR " + cfgMsg);
+                    continue;
+                }
                 // 空连接/未知指令：不打断
             }
             catch
@@ -838,12 +863,81 @@ public static class Daemon
         }
     }
 
+    /// <summary>
+    /// 读取一条控制指令：首个空格前是动词（转大写），其后保持原文——
+    /// CONFIG 后面跟的是 JSON，整条大写会把键名/值全毁掉。缓冲区从 64 提到 8KB。
+    /// </summary>
+    private static (string Verb, string Arg) ReadCommand(NetworkStream stream)
+    {
+        var buffer = new byte[8192];
+        var total = 0;
+        try { total = stream.Read(buffer, 0, buffer.Length); } catch { }
+        if (total <= 0) return ("", "");
+        var raw = Encoding.UTF8.GetString(buffer, 0, total).Trim();
+        var space = raw.IndexOf(' ');
+        return space < 0
+            ? (raw.ToUpperInvariant(), "")
+            : (raw[..space].ToUpperInvariant(), raw[(space + 1)..]);
+    }
+
+    /// <summary>给界面用的状态快照（单行 JSON；事件只取最后 8 条，避免回执过大）。</summary>
+    public static string SnapshotJson(JsonObject cfg)
+    {
+        var st = State.Load();
+        var tail = new JsonArray();
+        if (st["events"] is JsonArray events)
+        {
+            foreach (var e in events.Skip(Math.Max(0, events.Count - 8))) tail.Add(e?.DeepClone());
+        }
+
+        return new JsonObject
+        {
+            ["mode"] = AppInfo.IsServiceMode ? AuthGate.Service : AuthGate.User,
+            ["version"] = AppInfo.Version,
+            ["pid"] = Environment.ProcessId,
+            ["portal"] = cfg.GetString("portal_host") + ":" + cfg.GetInt("portal_port", 80),
+            ["username"] = cfg.GetString("username"),
+            ["auth_owner"] = AuthGate.CurrentOwner(),
+            ["auth_at"] = AuthGate.LastAuthAt(),
+            ["auth_epoch"] = st.GetInt64("auth_epoch"),
+            ["last_error"] = st["last_error"]?.DeepClone(),
+            ["stats"] = StatsTotals.Load().DeepClone(),
+            ["events"] = tail,
+        }.ToJsonString();
+    }
+
+    /// <summary>
+    /// CONFIG 指令：界面（或提权助手）下发的配置。合并 → 归一 → 落盘 → 就地生效，
+    /// 让服务态不必等重启。返回 ERR 时配置保持原样。
+    /// </summary>
+    public static (bool Ok, string Message) ApplyConfig(JsonObject cfg, string payload)
+    {
+        try
+        {
+            if (JsonNode.Parse(payload) is not JsonObject incoming)
+                return (false, "配置必须是 JSON 对象");
+
+            var merged = Config.Sanitize(Config.Load());
+            foreach (var kv in incoming) merged[kv.Key] = kv.Value?.DeepClone();
+            var clean = Config.Sanitize(merged);
+            Config.Save(clean);
+
+            foreach (var key in clean.Select(kv => kv.Key).ToList())
+                cfg[key] = clean[key]?.DeepClone();
+            Log.Info("收到界面下发的配置更新（{0} 项），已生效", incoming.Count);
+            return (true, "");
+        }
+        catch (Exception e)
+        {
+            return (false, e.Message);
+        }
+    }
+
     private static void Reply(NetworkStream stream, string text)
     {
         try
         {
-            stream.Write(Encoding.UTF8.GetBytes(text));
-            stream.Flush();
+            stream.Write(Encoding.UTF8.GetBytes(text));            stream.Flush();
         }
         catch { }
     }

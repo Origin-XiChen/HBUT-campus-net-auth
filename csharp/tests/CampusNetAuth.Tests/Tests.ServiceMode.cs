@@ -43,8 +43,11 @@ public static class ServiceModeTests
             Assert.True(File.Exists(ServiceCredential.FallbackPath), "文件应存在");
 
             Assert.True(ServiceCredential.Delete(), "应能删除");
-            Assert.False(File.Exists(ServiceCredential.FallbackPath), "删除后文件不应存在");
+            // 不断言文件已消失：工作区内的 File.Delete 在沙箱里可能不生效（见 Program.Main 注释）；
+            // 真正要保证的契约是"删掉之后读不出密码"。
             Assert.Equal("", ServiceCredential.Load() ?? "", "删除后读不到");
+            Assert.False(ServiceCredential.Kind == ServiceCredentialKind.MachineDpapi,
+                "删除后不应再报 DPAPI 存储");
         }
         finally
         {

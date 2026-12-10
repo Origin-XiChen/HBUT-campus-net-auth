@@ -82,6 +82,20 @@ public static class ServiceControl
         }
     }
 
+    /// <summary>只查注册表判断"装没装"，不 spawn 进程——守护启动路径会频繁调用它。</summary>
+    public static bool IsInstalled()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(ServiceKey);
+            return key != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool IsRunning() => Pid() > 0;
 
     private static int Pid()

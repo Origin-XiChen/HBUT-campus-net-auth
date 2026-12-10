@@ -42,10 +42,11 @@ public static class PortalDiscoveryTests
         return port;
     }
 
-    private static void ResetState()
-    {
-        try { if (File.Exists(AppInfo.StatePath)) File.Delete(AppInfo.StatePath); } catch { }
-    }
+    /// <summary>
+    /// 清空状态。**不用 File.Delete**：工作区里的删除在沙箱中可能不生效，
+    /// 上一轮的 portal_pubkey_fp 会被带进来造成假失败（pinning/登录用例都踩过）。
+    /// </summary>
+    private static void ResetState() => State.Save(new System.Text.Json.Nodes.JsonObject());
 
     /// <summary>优先跟随门户当次给的 302 位置（比猜三个备用路径更准）。</summary>
     public static void FollowsRedirectFirst()

@@ -32,7 +32,17 @@ public static class ServiceCredential
     {
         get
         {
-            if (File.Exists(FallbackPath)) return ServiceCredentialKind.MachineDpapi;
+            if (File.Exists(FallbackPath))
+            {
+                // 空文件表示"已删除但删不掉"（见 Delete），不能算作有效存储
+                try
+                {
+                    return new FileInfo(FallbackPath).Length > 0
+                        ? ServiceCredentialKind.MachineDpapi
+                        : ServiceCredentialKind.None;
+                }
+                catch { return ServiceCredentialKind.None; }
+            }
             return !ForceDpapi && LsaRead() != null ? ServiceCredentialKind.LsaSecret
                 : ServiceCredentialKind.None;
         }
@@ -83,6 +93,8 @@ public static class ServiceCredential
         try
         {
             if (File.Exists(FallbackPath)) File.Delete(FallbackPath);
+            // 文件被占用/删除被拦截时，至少把内容清空——契约是"删掉之后读不出密码"
+            if (File.Exists(FallbackPath)) File.WriteAllBytes(FallbackPath, Array.Empty<byte>());
         }
         catch (Exception e)
         {

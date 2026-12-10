@@ -96,9 +96,10 @@ public static class Program
 
     private static void Main(string[] args)
     {
-        // 自检不碰真实配置/状态：数据目录指向构建输出目录下的临时目录
-        // （受限沙箱里工作区内的 exe 不能往 %TEMP% 写；bin 已在 .gitignore 中）
-        var dataDir = Path.Combine(AppContext.BaseDirectory, "selftest_data");
+        // 自检不碰真实配置/状态：**每次运行一个独立子目录**。
+        // 不用 %TEMP%（沙箱禁止写）也不复用同一个目录——工作区内的 File.Delete 在沙箱里
+        // 可能不生效（和 .git/refs 同一类问题），复用目录会把上一轮的 state 带进来。
+        var dataDir = Path.Combine(AppContext.BaseDirectory, "selftest_" + Environment.ProcessId);
         try
         {
             if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);
@@ -236,6 +237,11 @@ public static class Program
         Run("服务态（凭据降级存储）", ServiceModeTests.CredentialDpapiRoundtrip);
         Run("服务态（未安装时查询安全）", ServiceModeTests.ServiceQueryIsSafeWhenAbsent);
         Run("开发人员设置（配置归一）", ServiceModeTests.DevSettingsSanitized);
+
+        Run("控制通道（认证归属窗口）", ControlChannelTests.SkipWindowLogic);
+        Run("控制通道（归属落盘）", ControlChannelTests.AuthOwnerPersisted);
+        Run("控制通道（SNAP 快照）", ControlChannelTests.SnapshotIsSingleLine);
+        Run("控制通道（CONFIG 指令）", ControlChannelTests.ConfigCommandApplies);
 
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
