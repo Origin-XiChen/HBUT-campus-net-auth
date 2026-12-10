@@ -140,15 +140,38 @@ public static class UpdateCheck
         var info = Default();
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, AppInfo.GitHubApiLatest);
+            // 开发通道：列出全部 Release（含预发布），取版本号最高的那个；稳定通道只看 latest
+            var dev = Config.Load().GetString("update_channel") == "dev";
+            var url = dev
+                ? $"https://api.github.com/repos/{AppInfo.GitHubRepo}/releases?per_page=30"
+                : AppInfo.GitHubApiLatest;
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("User-Agent", "CampusNetAuth/" + AppInfo.Version);
             req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeout));
             using var resp = Gh.Send(req, HttpCompletionOption.ResponseContentRead, cts.Token);
             var text = resp.Content.ReadAsStringAsync(cts.Token).GetAwaiter().GetResult();
             if (!resp.IsSuccessStatusCode) throw new Exception($"HTTP {(int)resp.StatusCode}");
-            var payload = JsonNode.Parse(text) as JsonObject
-                          ?? throw new Exception("GitHub API 返回格式异常");
+            var parsed = JsonNode.Parse(text);
+            JsonObject payload;
+            if (dev)
+            {
+                payload = new JsonObject();
+                foreach (var item in parsed as JsonArray ?? new JsonArray())
+                {
+                    if (item is not JsonObject rel || rel.GetBool("draft")) continue;
+                    var tag = NormalizeTag(rel.GetString("tag_name"));
+                    if (AppInfo.VerKey(tag) == null) continue;
+                    var best = NormalizeTag(payload.GetString("tag_name"));
+                    if (payload.Count == 0 || AppInfo.IsNewer(tag, best))
+                        payload = (JsonObject)rel.DeepClone();
+                }
+                if (payload.Count == 0) throw new Exception("当前通道没有可用的 Release");
+            }
+            else
+            {
+                payload = parsed as JsonObject ?? throw new Exception("GitHub API 返回格式异常");
+            }
 
             var latest = NormalizeTag(payload.GetString("tag_name"));
             if (AppInfo.VerKey(latest) == null)

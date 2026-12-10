@@ -69,6 +69,9 @@ public static class Config
             ["proxy_guard"] = "auto",
             ["update_mirror"] = "github",
             ["log_level"] = "INFO",
+            // 开发人员设置：调试侧栏与更新通道
+            ["dev_mode"] = false,
+            ["update_channel"] = "stable",
             // 服务态：off = 用户态自启；on = 由 CampusNetAuthSvc 托管（账号绑定安装者）
             ["service_mode"] = "off",
             ["service_owner_sid"] = "",
@@ -253,6 +256,15 @@ public static class Config
         var notify = new JsonObject { ["enabled"] = raw.GetBool("enabled", true) };
         foreach (var key in NotifyKeys) notify[key] = raw.GetBool(key, true);
         cfg["notify"] = notify;
+
+        // 开发人员设置：dev_mode 只认布尔；更新通道只认 stable/dev，其余回落稳定版
+        cfg["dev_mode"] = cfg["dev_mode"] is JsonValue dv
+                          && dv.GetValueKind() is System.Text.Json.JsonValueKind.True
+                              or System.Text.Json.JsonValueKind.False
+            ? cfg["dev_mode"]!.DeepClone()
+            : false;
+        var channel = cfg.GetString("update_channel").Trim().ToLowerInvariant();
+        cfg["update_channel"] = channel is "dev" ? "dev" : "stable";
 
         return cfg;
     }

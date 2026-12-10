@@ -89,8 +89,9 @@ internal static class VelopackUpdater
     private static UpdateManager Manager(string? mirrorId = null)
     {
         var github = new GithubSource($"https://github.com/{AppInfo.GitHubRepo}", null,
-            // 预发布构建才收预发布 Release；正式版只看 latest
-            AppInfo.Version.Contains('-'));
+            // 预发布构建、或用户选了"开发通道"时收预发布 Release
+            AppInfo.Version.Contains('-')
+            || Config.Load().GetString("update_channel") == "dev");
         // 清单永远走 GitHub；镜像只接管资产下载，未知线路回落直连
         var mirror = UpdateMirrors.Find(mirrorId);
         IUpdateSource source = mirror is { Prefix.Length: > 0 }

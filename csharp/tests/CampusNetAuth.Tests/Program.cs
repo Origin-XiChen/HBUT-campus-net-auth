@@ -235,6 +235,7 @@ public static class Program
         Run("服务态（老回执兼容）", ServiceModeTests.OldVerReplyStillWorks);
         Run("服务态（凭据降级存储）", ServiceModeTests.CredentialDpapiRoundtrip);
         Run("服务态（未安装时查询安全）", ServiceModeTests.ServiceQueryIsSafeWhenAbsent);
+        Run("开发人员设置（配置归一）", ServiceModeTests.DevSettingsSanitized);
 
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0

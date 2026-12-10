@@ -111,6 +111,7 @@ public sealed class ApiServer : IDisposable
                 foreach (var kv in data)
                 {
                     if (kv.Key is "username" or "service" or "proxy_guard" or "notify"
+                        or "dev_mode" or "update_channel"
                         or "interval" or "offline_interval" or "retry_interval"
                         or "max_interval" or "timeout")
                         cfg[kv.Key] = kv.Value?.DeepClone();
@@ -418,6 +419,8 @@ public sealed class ApiServer : IDisposable
             ["last_error"] = st["last_error"]?.DeepClone(),
             ["proxy"] = ProxyJson(proxy),
             ["proxy_guard"] = cfg.GetString("proxy_guard", "auto"),
+            ["data_dir"] = AppInfo.DataDir,
+            ["service_mode"] = cfg.GetString("service_mode", "off"),
             ["proxy_backup"] = st["proxy_backup"]?.DeepClone(),
         };
     }

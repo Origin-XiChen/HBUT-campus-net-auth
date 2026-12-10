@@ -61,4 +61,24 @@ public static class ServiceModeTests
         Assert.False(snap.Running, "未安装就不应报运行中");
         Assert.True(string.IsNullOrEmpty(snap.Error), "查询本身不应报错");
     }
+
+    /// <summary>开发人员设置的两个键：非法值要落回安全默认，不能把脏值带进更新链路。</summary>
+    public static void DevSettingsSanitized()
+    {
+        var clean = Config.Sanitize(new System.Text.Json.Nodes.JsonObject
+        {
+            ["dev_mode"] = "yes",
+            ["update_channel"] = "beta",
+        });
+        Assert.False(clean.GetBool("dev_mode", true), "非布尔的 dev_mode 应回落 false");
+        Assert.Equal("stable", clean.GetString("update_channel"), "未知通道应回落 stable");
+
+        var dev = Config.Sanitize(new System.Text.Json.Nodes.JsonObject
+        {
+            ["dev_mode"] = true,
+            ["update_channel"] = "dev",
+        });
+        Assert.True(dev.GetBool("dev_mode", false), "合法布尔应保留");
+        Assert.Equal("dev", dev.GetString("update_channel"), "dev 通道应保留");
+    }
 }
