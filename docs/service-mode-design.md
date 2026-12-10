@@ -20,7 +20,7 @@
 
 - 多用户环境下的按用户授权（一个服务只认证一份账号）。
 - 服务模式接管系统代理（SYSTEM 的 HKCU ≠ 用户的 HKCU，见 §4）。
-- 登录前的桌面通知（Session 0 隔离，见 §4）。
+- 登录前（锁屏未解锁）时的桌面弹窗：Session 0 隔离弹不到桌面，改为解锁后补弹（§9）。
 
 ---
 
@@ -74,7 +74,8 @@ Windows 的启动顺序决定了用户态程序够不着"登录前"：
 | 凭据 | `%APPDATA%\CampusNetAuth\cred.bin`（用户 DPAPI） | `C:\ProgramData\CampusNetAuth\svc-cred.bin`（机器 DPAPI，见 §5） |
 | 数据目录 | `%APPDATA%\CampusNetAuth` | `C:\ProgramData\CampusNetAuth` |
 | 系统代理 | 可改 `HKCU\...\Internet Settings` | **不接管**：SYSTEM 的 HKCU 与用户无关，改了也白改 |
-| 桌面通知 | 自绘横幅 | 无法弹（Session 0）；MVP 只写事件，登录后由界面补弹（§9 待办） |
+| 桌面通知 | 自绘横幅 | 写 `notify_queue`；**解锁后由界面按通知配置补弹**（标记来源 service） |
+| 认证归属 | 唯一执行者 | 与用户态守护互斥：先成功者作数，另一个取消本轮（§7） |
 | 状态读取 | 直接读 state.json | 界面走 `SNAP` 指令取快照，不直接读文件 |
 | 更新 | 界面调用 Velopack | 界面先停服务 → 更新 → 重启服务 |
 | 单实例 | 47667 端口 | 服务先占；用户守护发现 `mode=service` 即退出 |
@@ -89,33 +90,28 @@ Windows 的启动顺序决定了用户态程序够不着"登录前"：
 
 SYSTEM 解不开用户 DPAPI 的 `cred.bin`，必须另存一份。三个候选：
 
-| 方案 | 谁能解 | 跨机拷贝 | 实现成本 | 评价 |
-|---|---|---|---|---|
-| 明文文件 | 任何能读文件的人 | 直接泄露 | 最低 | 禁止 |
-| **机器 DPAPI + 严格 ACL** | 能读文件者（ACL 限制为 SYSTEM/Administrators） | **不可解**（绑定本机主密钥） | 低 | **MVP 采用** |
-| LSA Secret（`LsaStorePrivateData`） | 仅 SYSTEM | 不可解 | 中高 | 正式版目标 |
+| 方案 | 谁能解 | ACL 配错会怎样 | 跨机拷贝 | 卸载残留 | 实现成本 |
+|---|---|---|---|---|---|
+| 明文文件 | 能读文件的人 | — | 直接泄露 | 高 | 最低 |
+| 机器 DPAPI + 严格 ACL | **能读密文文件的任何进程**（不需要管理员） | **等同明文** | 不可解（绑本机主密钥） | 文件残留=可解 | 低（10 行） |
+| **LSA Secret** | 仅 SYSTEM（管理员也读不到，LsaRetrievePrivateData 只认 SYSTEM） | 无影响 | 不可解 | 存在 `HKLM\SECURITY`，需显式删除 | 中（5 个 P/Invoke + SYSTEM 调试） |
 
-MVP 选机器 DPAPI，关键不在 DPAPI 本身而在 **ACL**：
+**决定：LSA Secret**（依据"密码严防死守"）。
 
-```powershell
-# 目录：只有 SYSTEM 与管理员可写；普通用户不可读
-icacls "C:\ProgramData\CampusNetAuth" /inheritance:r `
-  /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
-# 凭据文件额外去掉继承，仅 SYSTEM/Administrators
-icacls "C:\ProgramData\CampusNetAuth\svc-cred.bin" /inheritance:r `
-  /grant:r "SYSTEM:F" "Administrators:F"
-```
-
-加密方式：
+- 保护不依赖文件 ACL——这是与机器 DPAPI 的本质差别：DPAPI 的密文谁都能解，安全全押在
+  `icacls` 上，一次继承没去掉就全盘皆输；LSA 的解密权由 LSA 自己强制，只有 SYSTEM 进程能读。
+- 名字：`CampusNetAuthSvc.Cred.v1`（带版本，升级时可并存迁移）。
+- 写入：安装时由提权助手（管理员）调用 `LsaOpenPolicy(POLICY_CREATE_SECRET)` + `LsaStorePrivateData`；
+  读取：服务以 SYSTEM 调 `LsaRetrievePrivateData`。
+- 删除：卸载时 `LsaStorePrivateData(name, NULL)`；**必须断言返回成功**，否则旧密码继续可用。
+- 调试：本地验证要用 `psexec -s` 以 SYSTEM 身份跑一次读取自检，普通管理员权限读不到属正常。
+- 降级：若目标机 LSA 调用失败（极少数加固环境），回落到机器 DPAPI + ACL，并在界面标注
+  「本机使用兼容存储」。
 
 ```csharp
-// 附加熵，避免同机其它程序"顺手"解密
-var entropy = Encoding.UTF8.GetBytes("CampusNetAuth.Service.v1");
-var blob = ProtectedData.Protect(utf8(password), entropy, DataProtectionScope.LocalMachine);
+// 结构体与调用要点（P/Invoke）：LSA_UNICODE_STRING 的 Buffer 必须是可写内存，
+// 字符串要按 UTF-16 手动分配，不能用 C# string 直接传指针。
 ```
-
-**界面上的告知义务**：启用前必须让用户勾选「我了解：密码会以机器级方式另存，本机管理员
-权限的程序可解密」。这一点不能藏在折叠项里。
 
 ---
 
@@ -126,11 +122,13 @@ var blob = ProtectedData.Protect(utf8(password), entropy, DataProtectionScope.Lo
 ```
 C:\ProgramData\CampusNetAuth\
   config.json       服务自己的配置副本（界面通过 CONFIG 指令更新）
-  state.json        事件、统计、最近错误（界面用 SNAP 读取）
-  svc-cred.bin      机器 DPAPI 凭据（ACL 见上）
+  state.json        事件、统计、最近错误、通知队列（界面用 SNAP 读取）
   campusnet.log     服务日志
   svc.pid
 ```
+
+凭据不落盘（LSA Secret，见 §5）；仅当降级到机器 DPAPI 时才会出现 `svc-cred.bin`，
+该文件必须单独去掉继承、只留 SYSTEM 与 Administrators。
 
 ### 服务控制权限（免 UAC 日常启停）
 
@@ -165,6 +163,17 @@ sc.exe sdset CampusNetAuthSvc `
 2. 用户态守护启动时先探测：`VER` 返回 `mode=service` → **直接退出**（不抢端口、不弹通知）；
    端口被占但 `VER` 无响应/非本程序 → 记日志退出（沿用现状）。
 3. 界面「启动/停止守护」按钮在服务态下改为对服务的控制，避免两套按钮打架。
+
+**认证互斥（两种来源只能成功一个）**
+
+服务在开机后可能已经认证成功，用户登录后守护又起来一轮——必须保证"谁先成功谁作数，
+另一个取消"，既不能双份提交凭据，也不能弹两条成功通知：
+
+- **命名互斥体** `Global\CampusNetAuth.Auth`：登录动作跨会话串行化，抢不到的直接跳过本轮。
+- **state 记录归属**：`auth_owner`（`service` / `user`）、`auth_at`、`auth_epoch`。
+  守护在登录前先读：若 `auth_owner=service` 且 `online=true`，只做校验不做登录。
+- **抢先者胜**：登录成功后原子写 `auth_owner`；后到者检测到归属已变即放弃本轮，
+  不再写事件、不再发通知。
 
 ---
 
@@ -230,15 +239,26 @@ installed --(exe 版本 != 服务版本)--> installed(stale) → 提示"重启�
 **待办（非 MVP）**：通知回传。服务把要弹的通知写入 state 的 `notify_queue`，界面登录后
 取走并弹一次（带 id 去重）。MVP 阶段服务只写事件、不弹。
 
+### 通知回传与来源配色
+
+- 服务不直接弹窗（Session 0 弹不出来），改为**入队**：`state.notify_queue[]` 每项含
+  `{id, topic, title, message, source:"service", t}`。
+- 界面解锁后首次轮询时取队列，**逐条按 `config.notify` 过滤**（总开关、主题开关同样生效），
+  弹完回写 `consumed_at`，同一 id 不重复弹；队列超过 50 条丢最旧。
+- **来源配色**：`source="service"` 的成功卡用 **紫色 `#7A5AF8`**——既不是状态绿/红，
+  也不是品牌蓝，一眼能看出"这是登录前系统服务替我认证的"。用户态成功仍是绿色。
+  为此 `NotifyKind` 增加 `Service`，`NotificationUi` 用它切换主色与图标。
+- 配置项复用 `notify.auth_ok / auth_error`：关掉对应主题，服务队列里的同类通知也不弹。
+
 ---
 
 ## 10. 安全与合规
 
 | 威胁 | 现状（用户态） | 服务态 | 缓解 |
 |---|---|---|---|
-| 同机其他标准用户读密码 | 用户 DPAPI，读不到 | ACL 拒绝读文件 | 目录 ACL 收紧（§5） |
-| 同机管理员读密码 | 用户 DPAPI，**能**（可注入用户进程） | 能（可改服务或读 ACL 内文件） | 无解，界面明确告知 |
-| 拷走凭据文件到别的机器 | 无意义（用户 DPAPI 绑用户） | 无意义（机器 DPAPI 绑本机） | 保持机器 DPAPI |
+| 同机其他标准用户读密码 | 用户 DPAPI，读不到 | LSA 只认 SYSTEM，读不到 | LSA 强制（不依赖 ACL） |
+| 同机管理员读密码 | 用户 DPAPI，**能**（可注入用户进程） | **不能直接读**（需替换服务或拿 SYSTEM） | LSA 不暴露给管理员；替换服务需篡改安装目录 |
+| 拷走凭据到别的机器 | 无意义（用户 DPAPI 绑用户） | 无意义（LSA 存本机 `HKLM\SECURITY`） | 保持 LSA |
 | 服务被替换成恶意程序 | — | 需管理员权限 | 服务目录继承安装目录 ACL |
 | 卸载残留 | — | 服务/凭据残留会让旧密码继续可用 | 卸载后断言服务不存在、凭据文件不存在 |
 
@@ -272,17 +292,26 @@ installed --(exe 版本 != 服务版本)--> installed(stale) → 提示"重启�
 | M2 | `SNAP`/`CONFIG` 指令 + 界面状态源切换 | 0.5 天 |
 | M3 | 提权安装/卸载助手（含回滚）+ SDDL + Run 键迁移 | 0.5 天 |
 | M4 | 升级停/启服务 + `e2e_service.ps1` + 文档与发布说明 | 0.5 天 |
-| 合计（MVP） | 可用、可卸载、可升级 | **2 天** |
+| 合计（MVP） | 可用、可卸载、可升级，LSA 凭据 + 解锁补弹 + 认证互斥 | **2.5 天** |
 | 增强 | LSA Secret、通知回传、代理接管 | +0.5–1 天 |
 
 ---
 
-## 13. 待定问题（需要拍板）
+## 13. 决策记录
 
-1. **凭据**：MVP 用机器 DPAPI + ACL 可以吗？还是直接上 LSA Secret（多半天，难调试）。
-2. **通知**：MVP 服务态完全不弹、只记事件，能接受吗？（登录后补弹放到增强阶段）
-3. **多用户**：同一台电脑有多个 Windows 账户时，服务只认安装时的那份账号——需要在
-   发布说明里写清楚，还是直接禁止在检测到多用户时启用？
-4. **服务名**：`CampusNetAuthSvc` 是否合适（显示名「CampusNetAuth 开机认证」）。
+| # | 问题 | 决定 |
+|---|---|---|
+| 1 | 凭据存哪 | **LSA Secret**（`CampusNetAuthSvc.Cred.v1`），仅在 LSA 不可用的加固环境降级为机器 DPAPI + ACL 并标注 |
+| 2 | 服务态通知 | **解锁后补弹**，走 `notify_queue` + 现有通知开关；服务来源用紫色 `#7A5AF8` |
+| 3 | 多用户 | **只认安装时的那份账号**：服务绑定 `owner_sid`，其他 Windows 账号不共享；其界面提示需管理员卸载后自行配置 |
+| 4 | 服务名 | `CampusNetAuthSvc`，显示名「CampusNetAuth 开机认证」 |
 
-答完这四条我就按 M1–M4 开工。
+**多用户的落地细节**：服务以 `owner_sid` 记录启用者。其他 Windows 账号登录后：
+
+- 若该账号有自己的校园网配置，界面显示「本机已由 <用户名> 启用开机认证，同一时间只支持
+  一份账号；如需使用你自己的账号，请让管理员卸载服务」。
+- 用户态守护此时无法绑定 47667（被服务占用），**必须优雅退出并提示**，不能静默失败。
+- 不提供"多账号轮流认证"——网络会话本身就是机器级的，多账号只会互相踢下线。
+
+**仍需确认**：来源紫色用 `#7A5AF8` 还是换成琥珀 `#D97706`（紫色在深色任务栏上更稳，
+琥珀在浅色界面上更"提示"）。定了我按这个值写进 `NotificationUi`。
