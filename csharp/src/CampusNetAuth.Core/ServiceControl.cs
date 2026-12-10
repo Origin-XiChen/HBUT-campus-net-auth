@@ -1,0 +1,226 @@
+using System.Diagnostics;
+using System.Security.Principal;
+
+namespace CampusNetAuth;
+
+public sealed class ServiceSnapshot
+{
+    public bool Installed { get; init; }
+    public bool Running { get; init; }
+    public int Pid { get; init; }
+    public string StartType { get; init; } = "";
+    public string? Version { get; init; }
+    public string? ImagePath { get; init; }
+    public string? Error { get; init; }
+}
+
+/// <summary>
+/// Windows 服务的安装、查询与控制。查询走注册表 + SCM（不受系统语言影响），
+/// 变更动作走 sc.exe（参数用 ArgumentList 传，避免拼引号出错）。
+/// 安装/卸载必须在提权进程里调用（<see cref="IsElevated"/> 先判一次，失败原因写清楚）。
+/// </summary>
+public static class ServiceControl
+{
+    public const string Name = "CampusNetAuthSvc";
+    public const string DisplayName = "CampusNetAuth 开机认证";
+
+    private const string ServiceKey = @"SYSTEM\CurrentControlSet\Services\" + Name;
+
+    // 授交互用户 START/STOP/查询，但不给改配置（WD）与删除（DC）
+    private const string Sddl =
+        "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPDTLOCRRC;;;IU)";
+
+    public static bool IsElevated
+    {
+        get
+        {
+            try
+            {
+                using var identity = WindowsIdentity.GetCurrent();
+                return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public static ServiceSnapshot Query()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(ServiceKey);
+            if (key == null) return new ServiceSnapshot { Installed = false };
+
+            var start = key.GetValue("Start") is int s ? s : -1;
+            var image = (key.GetValue("ImagePath") as string ?? "").Trim().Trim('"');
+            var exe = image.Split('"')[0];
+            if (!File.Exists(exe)) exe = image.Split(' ')[0];
+
+            string? version = null;
+            try
+            {
+                if (File.Exists(exe))
+                    version = FileVersionInfo.GetVersionInfo(exe).FileVersion;
+            }
+            catch { }
+
+            return new ServiceSnapshot
+            {
+                Installed = true,
+                Running = IsRunning(),
+                Pid = Pid(),
+                StartType = start switch { 2 => "auto", 3 => "manual", 4 => "disabled", _ => "unknown" },
+                Version = version,
+                ImagePath = exe,
+            };
+        }
+        catch (Exception e)
+        {
+            return new ServiceSnapshot { Installed = false, Error = e.Message };
+        }
+    }
+
+    public static bool IsRunning() => Pid() > 0;
+
+    private static int Pid()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("sc.exe")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var a in new[] { "query", Name }) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi);
+            if (p == null) return 0;
+            var output = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(3000);
+            // 解析 STATE 行里的 PID：与语言无关的只有数字，1 表示未运行（SERVICE_STOPPED）
+            var idx = output.IndexOf("STATE", StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return 0;
+            var line = output.Substring(idx).Split('\n')[0];
+            var digits = new string(line.Where(char.IsDigit).ToArray());
+            return digits.Length > 0 && int.TryParse(digits, out var pid) ? pid : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>安装服务：建目录 → 写凭据 → 建服务 → 授权 → 启动 → 移除 Run 键。</summary>
+    public static (bool Ok, string Message) Install(string exePath, string? password, string? ownerSid)
+    {
+        if (!IsElevated) return (false, "安装系统服务需要管理员权限");
+
+        var steps = new List<string>();
+        var dataDir = AppInfo.ServiceDataDir;
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            TightenAcl(dataDir, steps);
+            if (ServiceCredential.Save(password ?? "") == false)
+                return (false, "写入服务凭据失败（LSA 与 DPAPI 都不可用）");
+            steps.Add("凭据已写入（" + ServiceCredential.Kind + "）");
+
+            var binPath = $"\"{exePath}\" service";
+            var create = Sc("create", Name, "binPath=", binPath, "start=", "auto",
+                "obj=", "LocalSystem", "DisplayName=", DisplayName);
+            if (create.Code != 0) return (false, "创建服务失败：" + Tail(create.Output));
+
+            var sd = Sc("sdset", Name, Sddl);
+            steps.Add(sd.Code == 0 ? "已授权交互用户启停" : "授权失败（仍可用，但每次启停需管理员）");
+
+            var start = Sc("start", Name);
+            steps.Add(start.Code == 0 ? "服务已启动" : "服务启动失败：" + Tail(start.Output));
+
+            Autostart.UninstallIfOwned();
+            var cfg = Config.Sanitize(Config.Load());
+            cfg["service_mode"] = "on";
+            cfg["service_owner_sid"] = ownerSid ?? "";
+            Config.Save(cfg);
+            return (true, string.Join("；", steps));
+        }
+        catch (Exception e)
+        {
+            return (false, "安装失败：" + e.Message);
+        }
+    }
+
+    public static (bool Ok, string Message) Uninstall()
+    {
+        if (!IsElevated) return (false, "卸载系统服务需要管理员权限");
+        try
+        {
+            Sc("stop", Name);
+            var del = Sc("delete", Name);
+            if (del.Code != 0 && Query().Installed)
+                return (false, "删除服务失败：" + Tail(del.Output));
+
+            ServiceCredential.Delete();
+            var cfg = Config.Sanitize(Config.Load());
+            cfg["service_mode"] = "off";
+            Config.Save(cfg);
+            Autostart.Install();
+            return (true, "服务已卸载，已恢复登录后自启");
+        }
+        catch (Exception e)
+        {
+            return (false, "卸载失败：" + e.Message);
+        }
+    }
+
+    public static (bool Ok, string Message) Restart()
+    {
+        if (!IsElevated) return (false, "重启服务需要管理员权限");
+        Sc("stop", Name);
+        for (var i = 0; i < 30 && IsRunning(); i++) Thread.Sleep(200);
+        var start = Sc("start", Name);
+        return start.Code == 0 ? (true, "服务已重启") : (false, "重启失败：" + Tail(start.Output));
+    }
+
+    private static void TightenAcl(string dir, List<string> steps)
+    {
+        var r = Run("icacls", dir, "/inheritance:r",
+            "/grant:r", "SYSTEM:(OI)(CI)F", "Administrators:(OI)(CI)F",
+            "Users:(OI)(CI)RX");
+        steps.Add(r.Code == 0 ? "目录权限已收紧" : "目录权限收紧失败（继续）");
+    }
+
+    private static (int Code, string Output) Sc(params string[] args) => Run("sc.exe", args);
+
+    private static (int Code, string Output) Run(string exe, params string[] args)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(exe)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi);
+            if (p == null) return (-1, "无法启动 " + exe);
+            var output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            p.WaitForExit(15000);
+            return (p.ExitCode, output.Trim());
+        }
+        catch (Exception e)
+        {
+            return (-1, e.Message);
+        }
+    }
+
+    private static string Tail(string text)
+    {
+        var line = text.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.Length > 0) ?? "";
+        return line.Length > 160 ? line[..160] : line;
+    }
+}

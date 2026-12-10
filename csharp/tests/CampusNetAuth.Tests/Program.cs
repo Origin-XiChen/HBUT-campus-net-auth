@@ -231,6 +231,11 @@ public static class Program
         Run("服务页接口（组件缺失如实失败）", ServiceUiTests.ServiceActionsFailHonestly);
         Run("服务页接口（status 暴露 stats）", ServiceUiTests.StatusExposesStats);
 
+        Run("服务态（VER 回执带 mode）", ServiceModeTests.VerReplyCarriesMode);
+        Run("服务态（老回执兼容）", ServiceModeTests.OldVerReplyStillWorks);
+        Run("服务态（凭据降级存储）", ServiceModeTests.CredentialDpapiRoundtrip);
+        Run("服务态（未安装时查询安全）", ServiceModeTests.ServiceQueryIsSafeWhenAbsent);
+
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0
             ? $"===== 全部通过（{_passed} 项）====="

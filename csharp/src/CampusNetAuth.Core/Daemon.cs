@@ -56,12 +56,25 @@ public static class Daemon
         if (!text.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
             return (false, null, null, "回执无法解析：" + text[..Math.Min(64, text.Length)]);
         var body = text[2..].Trim();
-        var tab = body.IndexOf('\t');
-        var ver = tab >= 0 ? body[..tab].Trim() : body.Trim();
-        var path = tab >= 0 ? body[(tab + 1)..].Trim() : null;
+        var parts = body.Split('\t');
+        var ver = parts.Length > 0 ? parts[0].Trim() : "";
+        var path = parts.Length > 1 ? parts[1].Trim() : null;
         if (ver.Length == 0)
             return (false, null, null, "回执无法解析：" + text[..Math.Min(64, text.Length)]);
         return (true, ver, string.IsNullOrEmpty(path) ? null : path, "");
+    }
+
+    /// <summary>从 VER 回执里取运行模式：`mode=service` / `mode=user`；老版本没有这一段。</summary>
+    public static string ParseVerMode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        foreach (var part in raw.Trim().Split('\t'))
+        {
+            var p = part.Trim();
+            if (p.StartsWith("mode=", StringComparison.OrdinalIgnoreCase))
+                return p[5..].Trim().ToLowerInvariant();
+        }
+        return "";
     }
 
     public static (bool Stale, string? Version, string Reason) Stale()
@@ -322,6 +335,14 @@ public static class Daemon
 
     public static int Run(JsonObject cfg)
     {
+        // 服务态与用户态只能有一个在跑：服务已托管时用户态守护直接退出，不抢端口也不弹通知
+        if (!AppInfo.IsServiceMode && ServiceControl.IsRunning())
+        {
+            Log.Info("系统服务 {0} 正在托管认证，用户态守护退出（避免双份提交凭据）",
+                ServiceControl.Name);
+            return 0;
+        }
+
         var listener = new TcpListener(IPAddress.Loopback, AppInfo.SingletonPort);
         try
         {
@@ -337,7 +358,8 @@ public static class Daemon
         DaemonGuard.ClearManualStop();
         try
         {
-            var cred = CredentialStore.Load();
+            // 服务态用机器级凭据（SYSTEM 解不开用户 DPAPI）
+            var cred = AppInfo.IsServiceMode ? ServiceCredential.Load() : CredentialStore.Load();
             if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
             {
                 Log.Error("尚未配置账号密码，请先运行 setup");
@@ -773,7 +795,8 @@ public static class Daemon
                 }
                 if (command == "VER")
                 {
-                    Reply(stream, $"OK {AppInfo.Version}\t{AppInfo.ExePath}");
+                    Reply(stream, $"OK {AppInfo.Version}\t{AppInfo.ExePath}\t" +
+                                  $"mode={(AppInfo.IsServiceMode ? "service" : "user")}");
                     continue;
                 }
                 if (command == "NOTIFY")

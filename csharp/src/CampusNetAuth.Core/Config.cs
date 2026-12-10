@@ -69,6 +69,9 @@ public static class Config
             ["proxy_guard"] = "auto",
             ["update_mirror"] = "github",
             ["log_level"] = "INFO",
+            // 服务态：off = 用户态自启；on = 由 CampusNetAuthSvc 托管（账号绑定安装者）
+            ["service_mode"] = "off",
+            ["service_owner_sid"] = "",
             ["notify"] = new JsonObject
             {
                 ["enabled"] = true,

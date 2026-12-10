@@ -62,6 +62,9 @@ internal static class Cli
             return 0;
         }
 
+        // 服务子命令先于 ConsoleHost：SCM 启动的进程没有控制台，不能去申请窗口
+        if (command == "service") return CmdService(args);
+
         ConsoleHost.Ensure();
         var cfg = Config.Load();
         Log.SetLevel(cfg.GetString("log_level", "INFO"));
@@ -526,5 +529,71 @@ internal static class Cli
             if (!string.IsNullOrEmpty(location)) Console.WriteLine("门户重定向: {0}", location);
         }
         return 0;
+    }
+
+    /// <summary>
+    /// `service` 子命令：`run` 是 SCM 的入口（binPath 指向它），其余是提权助手的动作。
+    /// 数据目录由 CNA_SERVICE=1 决定（ProgramData），不读写用户的 %APPDATA%。
+    /// </summary>
+    private static int CmdService(string[] args)
+    {
+        var sub = args.Length > 1 ? args[1].ToLowerInvariant() : "";
+        switch (sub)
+        {
+            case "run":
+            {
+                var cfg = Config.Load();
+                Log.SetLevel(cfg.GetString("log_level", "INFO"));
+                Log.Info("以 Windows 服务身份启动 | 数据目录={0} | 凭据={1}",
+                    AppInfo.DataDir, ServiceCredential.Kind);
+                return Daemon.Run(cfg);
+            }
+            case "status":
+            {
+                ConsoleHost.Ensure();
+                var s = ServiceControl.Query();
+                Console.WriteLine($"服务名   : {ServiceControl.Name}");
+                Console.WriteLine($"已安装   : {(s.Installed ? "是" : "否")}");
+                Console.WriteLine($"运行中   : {(s.Running ? $"是 (PID {s.Pid})" : "否")}");
+                Console.WriteLine($"启动类型 : {s.StartType}");
+                Console.WriteLine($"版本     : {s.Version ?? "—"}");
+                Console.WriteLine($"程序     : {s.ImagePath ?? "—"}");
+                Console.WriteLine($"数据目录 : {AppInfo.ServiceDataDir}");
+                Console.WriteLine($"凭据类型 : {ServiceCredential.Kind}");
+                return 0;
+            }
+            case "install":
+            {
+                ConsoleHost.Ensure();
+                var password = CredentialStore.Load();
+                if (string.IsNullOrEmpty(password))
+                {
+                    Console.Error.WriteLine("当前 Windows 账号还没有保存校园网密码：先打开界面登录一次再启用。");
+                    return 2;
+                }
+                var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+                var (ok, msg) = ServiceControl.Install(AppInfo.ExePath, password, sid);
+                Console.WriteLine(msg);
+                return ok ? 0 : 1;
+            }
+            case "uninstall":
+            {
+                ConsoleHost.Ensure();
+                var (ok, msg) = ServiceControl.Uninstall();
+                Console.WriteLine(msg);
+                return ok ? 0 : 1;
+            }
+            case "restart":
+            {
+                ConsoleHost.Ensure();
+                var (ok, msg) = ServiceControl.Restart();
+                Console.WriteLine(msg);
+                return ok ? 0 : 1;
+            }
+            default:
+                ConsoleHost.Ensure();
+                Console.WriteLine("用法: service run | status | install | uninstall | restart");
+                return 2;
+        }
     }
 }

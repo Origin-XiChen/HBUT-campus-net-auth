@@ -120,21 +120,31 @@ public sealed class ApiServer : IDisposable
             case "/api/connect":
                 return JsonResponse(Connect(data));
             case "/api/service/status":
-                // 服务组件尚未随包提供；界面据此显示"未安装"大按钮而不是仪表盘
+            {
+                // 服务组件已实现，但安装会触发 UAC + 改凭据存储，先等实机 E2E 通过再对用户开放
+                var snap = ServiceControl.Query();
                 return JsonResponse(new JsonObject
                 {
                     ["ok"] = true,
-                    ["state"] = "not_installed",
+                    ["state"] = snap.Installed ? "installed" : "not_installed",
                     ["supported"] = false,
-                    ["reason"] = "服务组件尚未随本版本提供（计划 1.2.0）",
+                    ["reason"] = "服务组件已实现，等待实机验证后开启（M3/M4）",
+                    ["running"] = snap.Running,
+                    ["pid"] = snap.Pid,
+                    ["start_type"] = snap.StartType,
+                    ["version"] = snap.Version,
+                    ["data_dir"] = AppInfo.ServiceDataDir,
+                    ["credential"] = ServiceCredential.Kind.ToString(),
+                    ["error"] = snap.Error,
                 });
+            }
             case "/api/service/install":
             case "/api/service/uninstall":
             case "/api/service/restart":
                 return JsonResponse(new JsonObject
                 {
                     ["ok"] = false,
-                    ["message"] = "服务组件尚未随本版本提供（计划 1.2.0）",
+                    ["message"] = "服务组件已实现，等待实机验证后开启（M3/M4）",
                 });
             case "/api/logout":
                 return JsonResponse(Logout());

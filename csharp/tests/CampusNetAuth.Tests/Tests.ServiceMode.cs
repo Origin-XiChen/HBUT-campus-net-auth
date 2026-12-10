@@ -1,0 +1,64 @@
+namespace CampusNetAuth.Tests;
+
+using CampusNetAuth;
+
+/// <summary>
+/// 服务态 M1 的离线可测部分：VER 回执新增的 mode 段、凭据的降级存储、服务不存在时的查询。
+/// LSA Secret 本身只能在 SYSTEM 下验证（见 e2e_service.ps1），这里强制走 DPAPI 分支。
+/// </summary>
+public static class ServiceModeTests
+{
+    public static void VerReplyCarriesMode()
+    {
+        var raw = "OK 1.2.0\tC:\\Apps\\CampusNetAuth.exe\tmode=service";
+        var (ok, ver, path, _) = Daemon.ParseVerReply(raw);
+        Assert.True(ok, "回执应可解析");
+        Assert.Equal("1.2.0", ver ?? "", "版本应正确");
+        Assert.Equal("C:\\Apps\\CampusNetAuth.exe", path ?? "", "路径不得带 mode 段");
+        Assert.Equal("service", Daemon.ParseVerMode(raw), "应识别服务模式");
+
+        Assert.Equal("user", Daemon.ParseVerMode("OK 1.1.1\tC:\\a.exe\tmode=user"), "用户态");
+        Assert.Equal("", Daemon.ParseVerMode("OK 1.0.6\tC:\\a.exe"), "老版本没有 mode 段");
+        Assert.Equal("", Daemon.ParseVerMode(null), "无回执");
+    }
+
+    public static void OldVerReplyStillWorks()
+    {
+        var (ok, ver, path, _) = Daemon.ParseVerReply("OK 1.0.6\tC:\\Apps\\CampusNetAuth.exe");
+        Assert.True(ok, "老格式应继续可解析");
+        Assert.Equal("1.0.6", ver ?? "", "版本正确");
+        Assert.Equal("C:\\Apps\\CampusNetAuth.exe", path ?? "", "路径正确");
+    }
+
+    /// <summary>DPAPI 降级路径必须能存能取能删——LSA 不可用时全靠它。</summary>
+    public static void CredentialDpapiRoundtrip()
+    {
+        Environment.SetEnvironmentVariable("CNA_SVC_CRED", "dpapi");
+        try
+        {
+            ServiceCredential.Delete();
+            Assert.True(ServiceCredential.Save("selftest-password"), "应能写入降级凭据");
+            Assert.Equal("MachineDpapi", ServiceCredential.Kind.ToString(), "应为 DPAPI 分支");
+            Assert.Equal("selftest-password", ServiceCredential.Load() ?? "", "应能读回");
+            Assert.True(File.Exists(ServiceCredential.FallbackPath), "文件应存在");
+
+            Assert.True(ServiceCredential.Delete(), "应能删除");
+            Assert.False(File.Exists(ServiceCredential.FallbackPath), "删除后文件不应存在");
+            Assert.Equal("", ServiceCredential.Load() ?? "", "删除后读不到");
+        }
+        finally
+        {
+            ServiceCredential.Delete();
+            Environment.SetEnvironmentVariable("CNA_SVC_CRED", null);
+        }
+    }
+
+    /// <summary>测试机/CI 上不应已装有服务；查询要能安全返回"未安装"而不是抛异常。</summary>
+    public static void ServiceQueryIsSafeWhenAbsent()
+    {
+        var snap = ServiceControl.Query();
+        Assert.False(snap.Installed, "测试环境不应装有 CampusNetAuthSvc");
+        Assert.False(snap.Running, "未安装就不应报运行中");
+        Assert.True(string.IsNullOrEmpty(snap.Error), "查询本身不应报错");
+    }
+}

@@ -74,6 +74,18 @@ public static class AppInfo
     /// （安装目录可能只读，且升级会替换整个 current 目录）。
     /// 可用环境变量 CNA_DATA_DIR 覆盖（测试/便携场景）。
     /// </summary>
+    /// <summary>
+    /// 服务态：由 `service` 子命令在 Main 最前面设置 CNA_SERVICE=1。
+    /// 必须在任何 AppInfo 静态成员被访问前设置——DataDir 依赖它。
+    /// </summary>
+    public static bool IsServiceMode { get; } =
+        Environment.GetEnvironmentVariable("CNA_SERVICE") == "1";
+
+    /// <summary>服务态的数据目录：普通用户只读（写入只由 SYSTEM 服务做）。</summary>
+    public static string ServiceDataDir { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "CampusNetAuth");
+
     public static string DataDir { get; } = ResolveDataDir();
 
     private static bool DetectInstalled()
@@ -93,6 +105,8 @@ public static class AppInfo
     {
         var env = Environment.GetEnvironmentVariable("CNA_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(env)) return Path.GetFullPath(env);
+        // 服务态优先：SYSTEM 的 %APPDATA% 是 systemprofile，用户界面读不到
+        if (IsServiceMode) return ServiceDataDir;
         if (IsInstalled)
         {
             return Path.Combine(

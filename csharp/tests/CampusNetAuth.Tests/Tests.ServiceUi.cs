@@ -29,10 +29,10 @@ public static class ServiceUiTests
         server.Start();
 
         var r = Get(server, "/api/service/status");
-        Assert.Equal("not_installed", r["state"]?.GetValue<string>() ?? "", "应报告未安装");
-        Assert.False(r["supported"]?.GetValue<bool>() ?? true, "应标记为当前版本不支持");
+        Assert.Equal("not_installed", r["state"]?.GetValue<string>() ?? "", "测试机上不应装有服务");
+        Assert.False(r["supported"]?.GetValue<bool>() ?? true, "实机验证前不应对外开启");
         var reason = r["reason"]?.GetValue<string>() ?? "";
-        Assert.Contains("尚未随本版本提供", reason, "应说明原因，便于界面提示");
+        Assert.Contains("等待实机验证", reason, "应说明为何没有开放");
     }
 
     /// <summary>安装/卸载/重启在组件缺失时都必须"如实失败"，不能假装成功。</summary>
@@ -51,7 +51,7 @@ public static class ServiceUiTests
             req.Headers.TryAddWithoutValidation("X-CNA-Token", server.Token);
             var r = JsonNode.Parse(http.Send(req).Content.ReadAsStringAsync().Result) as JsonObject;
             Assert.False(r?["ok"]?.GetValue<bool>() ?? true, path + " 不应报成功");
-            Assert.Contains("尚未随本版本提供",
+            Assert.Contains("等待实机验证",
                 r?["message"]?.GetValue<string>() ?? "", path + " 应给出可读原因");
         }
     }

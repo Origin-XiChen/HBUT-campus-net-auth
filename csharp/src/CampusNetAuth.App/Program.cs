@@ -8,6 +8,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // service 子命令必须在任何 AppInfo 访问之前标记：DataDir 依赖这个环境变量
+        if (args.Length > 0 && args[0].Equals("service", StringComparison.OrdinalIgnoreCase))
+            Environment.SetEnvironmentVariable("CNA_SERVICE", "1");
+
         // Velopack：处理安装/更新/卸载生命周期钩子（必须在任何 UI 之前调用）
         try
         {
@@ -20,9 +24,11 @@ internal static class Program
         catch { }
 
         // 安装版：数据目录在 %APPDATA%；首次启动从 exe 同目录迁移旧数据
-        AppInfo.MigrateDataIfNeeded();
+        // 服务态跑在 ProgramData 下，没有"旧数据迁移"这回事
+        if (!AppInfo.IsServiceMode) AppInfo.MigrateDataIfNeeded();
         // 守护/界面进程都注册：后台也能弹自绘横幅（懒启动独立 UI 线程）
-        NotificationUi.Register();
+        // 服务在 Session 0，注册了也弹不到桌面，反而多一条 UI 线程
+        if (!AppInfo.IsServiceMode) NotificationUi.Register();
 
         var command = args.Length > 0 ? args[0].ToLowerInvariant() : "";
         if (command is "" or "ui") return RunUi(args);
