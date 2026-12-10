@@ -88,12 +88,29 @@ input{font-family:inherit;font-size:inherit}
 .nav-mini:hover{background:rgba(0,0,0,.055);color:var(--text)}
 
 /* ---------- 危险操作横幅：黄黑斜条，必须一眼看见 ---------- */
-.hazard{display:flex;align-items:center;gap:8px;margin-bottom:14px;padding:7px;
+.hazard{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:14px;padding:7px;
   border-radius:12px;
   background:repeating-linear-gradient(45deg,#f2c200 0 12px,#1b1b1d 12px 24px)}
 .hazard>span{background:#fff;color:#1b1b1d;font-size:12px;font-weight:650;
-  padding:5px 10px;border-radius:7px;line-height:1.5}
-.hazard.small>span{font-size:11.5px;font-weight:600}
+  padding:5px 12px;border-radius:7px;line-height:1.5;text-align:center}
+.hazard.small>span{font-size:11.5px;font-weight:600;white-space:nowrap}
+
+/* ---------- 未开放功能的红黑遮罩 ---------- */
+#page-svc{position:relative}
+/* 锁定态：只留页头与遮罩，其余内容整体隐藏（避免黄条被遮罩切一半） */
+#page-svc.locked{min-height:calc(100vh - 130px)}
+#page-svc.locked>*:not(.page-head):not(.svc-lock){display:none!important}
+.svc-lock{position:absolute;left:0;right:0;bottom:0;top:66px;z-index:6;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+  border-radius:16px;
+  background:repeating-linear-gradient(45deg,rgba(214,48,38,.95) 0 18px,rgba(22,22,24,.95) 18px 36px)}
+.svc-lock:hover{filter:brightness(1.04)}
+.svc-lock-card{background:rgba(255,255,255,.95);border-radius:16px;padding:18px 26px;
+  text-align:center;max-width:430px;box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.svc-lock-title{font-size:18px;font-weight:700;color:#b3261e;letter-spacing:.2px}
+.svc-lock-sub{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.7}
+.svc-lock-badge{display:inline-block;margin-top:12px;font-size:11px;font-weight:650;
+  color:#fff;background:#b3261e;border-radius:20px;padding:4px 12px}
 
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
 .topbar{
@@ -642,7 +659,7 @@ input{font-family:inherit;font-size:inherit}
       </section>
 
       <!-- 开机认证（系统服务，实验性） -->
-      <section class="page" id="page-svc">
+      <section class="page locked" id="page-svc">
         <div class="page-head">
           <div class="page-title">开机认证</div>
           <div class="page-sub">由 Windows 服务在登录前完成认证，锁屏期间也保持在线</div>
@@ -709,6 +726,18 @@ input{font-family:inherit;font-size:inherit}
               <div class="card-sub">服务进程写入的认证记录，与「状态与日志」共用同一份数据</div>
               <div class="svc-events" id="svcEvents"></div>
             </div>
+          </div>
+        </div>
+
+        <!-- 未开放：红黑遮罩。开发人员设置里打开调试侧栏可临时解锁 -->
+        <div class="svc-lock" id="svcLock" title="点击查看">
+          <div class="svc-lock-card">
+            <div class="svc-lock-title">正在开发准备中</div>
+            <div class="svc-lock-sub">
+              开机认证需要 Windows 服务与机器级凭据，正在做最后的实机验证。<br>
+              本版本先把它藏起来，避免误开。
+            </div>
+            <div class="svc-lock-badge">即将开放</div>
           </div>
         </div>
       </section>
@@ -1722,6 +1751,11 @@ let updateChannel = 'stable';
 function applyDevMode(on){
   devModeOn = !!on;
   $('#navDebug').style.display = devModeOn ? 'block' : 'none';
+  // 调试侧栏开着 = 内部验证，允许看未开放页面；否则整页用红黑遮罩盖住
+  const page = $('#page-svc');
+  if (page) page.classList.toggle('locked', !devModeOn);
+  const lock = $('#svcLock');
+  if (lock) lock.style.display = devModeOn ? 'none' : 'flex';
 }
 function paintChannel(v){
   updateChannel = v === 'dev' ? 'dev' : 'stable';
@@ -1745,6 +1779,7 @@ function openDevSettings(){
   $('#devMask').classList.add('show');
 }
 $('#btnDevSettings').onclick = openDevSettings;
+$('#svcLock').onclick = () => toast('开机认证正在开发准备中，敬请期待', 3600);
 $('#devClose').onclick = () => $('#devMask').classList.remove('show');
 $('#devMask').onclick = e => { if (e.target === $('#devMask')) $('#devMask').classList.remove('show'); };
 
@@ -1863,7 +1898,7 @@ $('#btnSvcInstall').onclick = () => {
     title: '启用「开机即认证」（实验性）',
     okText: '启用',
     html: '<div class="hazard small" style="margin-bottom:12px">'
-      + '<span>这个操作会修改系统：安装服务、写入机器级凭据、移除登录自启</span></div>'
+      + '<span>会安装系统服务、写机器级凭据、改自启</span></div>'
       + '<div><b style="color:#c26a00">权限</b>：需要一次管理员授权（UAC），拒绝则什么都不改。</div>'
       + '<div style="margin-top:8px"><b style="color:#c26a00">凭据</b>：校园网密码会另存为'
       + '机器级凭据（LSA Secret，仅 SYSTEM 可读）；卸载时一并删除。</div>'
