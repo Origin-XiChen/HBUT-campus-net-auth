@@ -51,7 +51,8 @@ public static class ServiceUiTests
             req.Headers.TryAddWithoutValidation("X-CNA-Token", server.Token);
             var r = JsonNode.Parse(http.Send(req).Content.ReadAsStringAsync().Result) as JsonObject;
             Assert.False(r?["ok"]?.GetValue<bool>() ?? true, path + " 不应报成功");
-            Assert.Contains("等待实机验证",
+            // 自检宿主是稳定版本号，接口应拒绝；开发版会走提权，不在自检里触发
+            Assert.Contains("版",
                 r?["message"]?.GetValue<string>() ?? "", path + " 应给出可读原因");
         }
     }

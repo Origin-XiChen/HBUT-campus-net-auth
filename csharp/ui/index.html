@@ -1770,15 +1770,17 @@ for (const [id, key] of Object.entries(notifyKeys)){
 
 /* ---------- 开发人员设置 ---------- */
 let devModeOn = false;
+let isDevBuild = false;
 let updateChannel = 'stable';
 function applyDevMode(on){
   devModeOn = !!on;
   $('#navDebug').style.display = devModeOn ? 'block' : 'none';
-  // 调试侧栏开着 = 内部验证，允许看未开放页面；否则整页用红黑遮罩盖住
+  // 两种情形不遮：开发版构建、或手动开了调试侧栏
+  const unlocked = devModeOn || isDevBuild;
   const page = $('#page-svc');
-  if (page) page.classList.toggle('locked', !devModeOn);
+  if (page) page.classList.toggle('locked', !unlocked);
   const lock = $('#svcLock');
-  if (lock) lock.style.display = devModeOn ? 'none' : 'flex';
+  if (lock) lock.style.display = unlocked ? 'none' : 'flex';
 }
 function paintChannel(v){
   updateChannel = v === 'dev' ? 'dev' : 'stable';
@@ -1934,13 +1936,20 @@ $('#btnSvcInstall').onclick = () => {
       + '<span>我了解以上取舍，并确认继续</span></label>',
     onOk: async () => {
       if (!($('#svcAck') && $('#svcAck').checked)){ toast('请先勾选「我了解」', 3200); return; }
+      const btn = $('#btnSvcInstall');
+      busy(true, btn, '正在提权…');
       try {
         const r = await post('/api/service/install', {});
-        if (r && r.ok){ showSvc('on'); toast('系统服务已安装'); return; }
-        // 本版本还没有服务组件：进入预览，让人先看清最终形态
-        showSvc('preview');
-        toast((r && r.message) || '服务组件尚未提供', 4600);
-      } catch(e){ toast('安装失败：' + e, 3600); }
+        busy(false, btn);
+        if (r && r.ok){
+          toast('服务已安装，正在刷新状态…', 3200);
+          await loadSvc();
+          return;
+        }
+        // 正式版没有开放安装：停在预览态，让人先看清最终形态
+        if (r && String(r.message || '').indexOf('仅在开发版') >= 0) showSvc('preview');
+        toast((r && r.message) || '安装未完成', 4600);
+      } catch(e){ busy(false, btn); toast('安装失败：' + e, 3600); }
     },
   });
 };
@@ -1998,6 +2007,7 @@ async function load(){
   try { st = await api('/api/status'); }
   catch(e){ $('#stateText').textContent = '服务未响应'; return; }
   lastSt = st;
+  isDevBuild = String(st.app_version || '').includes('-');
   applyDevMode(st.cfg && st.cfg.dev_mode);
   paintChannel(st.cfg && st.cfg.update_channel);
 

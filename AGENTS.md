@@ -16,7 +16,7 @@
 git status -sb                 # 工作区是否干净、与远端是否一致
 git log --oneline -8           # 最近提交
 gh release list                # 最新 Release（gh 可能不在 PATH，见 §4）
-dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 89 项，应全绿）
+dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 94 项，应全绿）
 node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 ```
 
@@ -74,7 +74,9 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
   数据目录 `C:\ProgramData\CampusNetAuth`（`CNA_SERVICE=1` 决定），凭据优先 LSA Secret
   （`CampusNetAuthSvc.Cred.v1`），失败降级机器 DPAPI（`svc-cred.bin`）。
   `VER` 回执新增 `mode=user|service`；用户态守护检测到服务在跑会直接退出。
-  `/api/service/*` 仍标 `supported=false`，等 `e2e_service.ps1` 实机验证后再开放。
+  **只对开发版开放**：`AppInfo.Version` 含 `-` 时 `/api/service/*` 的 `supported=true`，
+  安装走 `runas` 提权到 `service install`；正式版仍返回"仅在开发版提供"。
+  实机验证用 `csharp/tests/e2e_service.ps1`（管理员，装→验→卸，`-KeepService` 可保留服务做锁屏测试）。
 
 ## 3. 安全红线（不可违反）
 
@@ -141,7 +143,7 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 - **隐私守卫**：`tools/privacy-guard.mjs` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
   路径、邮箱、token/私钥；新增示例数据必须用合成值并同步脚本里的 allowlist。失败信息只报
   文件与类别、不回显原值，避免 CI 日志二次泄露。守卫自身有测试：`node --test tools/privacy-guard.test.mjs`。
-- **覆盖现状（2026-12-10：C# 自检 89 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
+- **覆盖现状（2026-12-11：C# 自检 94 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
   版本/产品名校验、本地 API 的 token + 回环 Host 鉴权、门户发现（重定向优先 / 跨主机拒绝 /
   备用路径 / 无登录页返回 null）、凭据提交门槛、公钥 pinning 四个分支、代理守卫决策矩阵、
   守护 `VER` 回执解析、**按 pid 强杀的归属校验**（含真子进程验证）、退避公式与可打断等待，

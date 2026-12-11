@@ -122,14 +122,15 @@ public sealed class ApiServer : IDisposable
                 return JsonResponse(Connect(data));
             case "/api/service/status":
             {
-                // 服务组件已实现，但安装会触发 UAC + 改凭据存储，先等实机 E2E 通过再对用户开放
                 var snap = ServiceControl.Query();
+                var dev = IsDevBuild;
                 return JsonResponse(new JsonObject
                 {
                     ["ok"] = true,
                     ["state"] = snap.Installed ? "installed" : "not_installed",
-                    ["supported"] = false,
-                    ["reason"] = "服务组件已实现，等待实机验证后开启（M3/M4）",
+                    // 只对开发版开放：正式版用户不该因为点了按钮就把服务装上
+                    ["supported"] = dev,
+                    ["reason"] = dev ? "" : "开机认证仅在开发版提供，正式版等待实机验证",
                     ["running"] = snap.Running,
                     ["pid"] = snap.Pid,
                     ["start_type"] = snap.StartType,
@@ -142,11 +143,13 @@ public sealed class ApiServer : IDisposable
             case "/api/service/install":
             case "/api/service/uninstall":
             case "/api/service/restart":
-                return JsonResponse(new JsonObject
-                {
-                    ["ok"] = false,
-                    ["message"] = "服务组件已实现，等待实机验证后开启（M3/M4）",
-                });
+                if (!IsDevBuild)
+                    return JsonResponse(new JsonObject
+                    {
+                        ["ok"] = false,
+                        ["message"] = "开机认证仅在开发版提供",
+                    });
+                return JsonResponse(ElevateService(path[(path.LastIndexOf('/') + 1)..]));
             case "/api/logout":
                 return JsonResponse(Logout());
             case "/api/log":
@@ -782,6 +785,46 @@ public sealed class ApiServer : IDisposable
         catch (Exception e)
         {
             return "（暂无日志）" + e.Message;
+        }
+    }
+
+    /// <summary>开发版才允许装服务：正式版保持"界面占位"的语义。</summary>
+    private static bool IsDevBuild => AppInfo.Version.Contains('-');
+
+    /// <summary>
+    /// 以管理员身份执行 `service &lt;verb&gt;` 并等它结束。UAC 被拒时如实回报，
+    /// 不给"好像装上了"的假象。
+    /// </summary>
+    private static JsonObject ElevateService(string verb)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(AppInfo.ExePath)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+            };
+            psi.ArgumentList.Add("service");
+            psi.ArgumentList.Add(verb);
+            var p = Process.Start(psi);
+            if (p == null) return new JsonObject { ["ok"] = false, ["message"] = "无法启动提权进程" };
+            if (!p.WaitForExit(180_000))
+                return new JsonObject { ["ok"] = false, ["message"] = "提权进程超时（180s），请看服务日志" };
+            return new JsonObject
+            {
+                ["ok"] = p.ExitCode == 0,
+                ["message"] = p.ExitCode == 0
+                    ? "已执行"
+                    : "执行失败（退出码 " + p.ExitCode + "），详情见 service status 或日志",
+            };
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return new JsonObject { ["ok"] = false, ["message"] = "已取消管理员授权" };
+        }
+        catch (Exception e)
+        {
+            return new JsonObject { ["ok"] = false, ["message"] = "提权失败：" + e.Message };
         }
     }
 

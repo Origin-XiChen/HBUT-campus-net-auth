@@ -109,6 +109,8 @@ public static class Program
         }
         Directory.CreateDirectory(dataDir);
         Environment.SetEnvironmentVariable("CNA_DATA_DIR", dataDir);
+        // 服务凭据固定放 ProgramData，自检必须改道，否则会写真实机器凭据
+        Environment.SetEnvironmentVariable("CNA_SVC_DIR", dataDir);
         try
         {
             RunAll(args);

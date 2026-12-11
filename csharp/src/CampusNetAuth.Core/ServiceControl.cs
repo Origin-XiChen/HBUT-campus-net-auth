@@ -127,41 +127,82 @@ public static class ServiceControl
         }
     }
 
-    /// <summary>安装服务：建目录 → 写凭据 → 建服务 → 授权 → 启动 → 移除 Run 键。</summary>
+    /// <summary>
+    /// 安装服务：建目录 → 收紧 ACL → 写凭据 → 建服务 → 授权 → 启动 → 移除 Run 键。
+    /// 任一步失败都按逆序回滚：不留"半个服务"、不留机器级凭据、用户配置回到 off。
+    /// </summary>
     public static (bool Ok, string Message) Install(string exePath, string? password, string? ownerSid)
     {
         if (!IsElevated) return (false, "安装系统服务需要管理员权限");
 
         var steps = new List<string>();
         var dataDir = AppInfo.ServiceDataDir;
+        var serviceCreated = false;
+        var credWritten = false;
+
+        void Rollback(string why)
+        {
+            try { Sc("stop", Name); } catch { }
+            if (serviceCreated) Sc("delete", Name);
+            if (credWritten) ServiceCredential.Delete();
+            var c = Config.Sanitize(Config.Load());
+            c["service_mode"] = "off";
+            Config.Save(c);
+            Autostart.InstallIfMissing();
+            Log.Warn("服务安装回滚（{0}）：已撤销服务与凭据，自启恢复为注册表", why);
+        }
+
         try
         {
             Directory.CreateDirectory(dataDir);
-            TightenAcl(dataDir, steps);
-            if (ServiceCredential.Save(password ?? "") == false)
+            if (!TightenAcl(dataDir, out var aclMsg))
+            {
+                Rollback("ACL 收紧失败");
+                return (false, "数据目录权限收紧失败：" + aclMsg);
+            }
+            steps.Add("目录权限已收紧（仅 SYSTEM/Administrators 可写）");
+
+            if (!ServiceCredential.Save(password ?? ""))
+            {
+                Rollback("凭据写入失败");
                 return (false, "写入服务凭据失败（LSA 与 DPAPI 都不可用）");
+            }
+            credWritten = true;
             steps.Add("凭据已写入（" + ServiceCredential.Kind + "）");
 
-            var binPath = $"\"{exePath}\" service";
+            var binPath = $"\"{exePath}\" service run";
             var create = Sc("create", Name, "binPath=", binPath, "start=", "auto",
                 "obj=", "LocalSystem", "DisplayName=", DisplayName);
-            if (create.Code != 0) return (false, "创建服务失败：" + Tail(create.Output));
+            if (create.Code != 0)
+            {
+                Rollback("创建服务失败");
+                return (false, "创建服务失败：" + Tail(create.Output));
+            }
+            serviceCreated = true;
+            steps.Add("服务已创建（自动启动）");
 
             var sd = Sc("sdset", Name, Sddl);
             steps.Add(sd.Code == 0 ? "已授权交互用户启停" : "授权失败（仍可用，但每次启停需管理员）");
 
             var start = Sc("start", Name);
-            steps.Add(start.Code == 0 ? "服务已启动" : "服务启动失败：" + Tail(start.Output));
+            if (start.Code != 0)
+            {
+                Rollback("服务启动失败");
+                return (false, "服务创建成功但启动失败：" + Tail(start.Output));
+            }
+            steps.Add("服务已启动");
 
             Autostart.UninstallIfOwned();
             var cfg = Config.Sanitize(Config.Load());
             cfg["service_mode"] = "on";
             cfg["service_owner_sid"] = ownerSid ?? "";
             Config.Save(cfg);
+            steps.Add("已切换为服务托管（登录自启已移除）");
             return (true, string.Join("；", steps));
         }
         catch (Exception e)
         {
+            Rollback(e.GetType().Name);
             return (false, "安装失败：" + e.Message);
         }
     }
@@ -172,6 +213,7 @@ public static class ServiceControl
         try
         {
             Sc("stop", Name);
+            for (var i = 0; i < 20 && IsRunning(); i++) Thread.Sleep(200);
             var del = Sc("delete", Name);
             if (del.Code != 0 && Query().Installed)
                 return (false, "删除服务失败：" + Tail(del.Output));
@@ -179,8 +221,9 @@ public static class ServiceControl
             ServiceCredential.Delete();
             var cfg = Config.Sanitize(Config.Load());
             cfg["service_mode"] = "off";
+            cfg["service_owner_sid"] = "";
             Config.Save(cfg);
-            Autostart.Install();
+            Autostart.InstallIfMissing();
             return (true, "服务已卸载，已恢复登录后自启");
         }
         catch (Exception e)
@@ -198,12 +241,13 @@ public static class ServiceControl
         return start.Code == 0 ? (true, "服务已重启") : (false, "重启失败：" + Tail(start.Output));
     }
 
-    private static void TightenAcl(string dir, List<string> steps)
+    private static bool TightenAcl(string dir, out string message)
     {
         var r = Run("icacls", dir, "/inheritance:r",
             "/grant:r", "SYSTEM:(OI)(CI)F", "Administrators:(OI)(CI)F",
             "Users:(OI)(CI)RX");
-        steps.Add(r.Code == 0 ? "目录权限已收紧" : "目录权限收紧失败（继续）");
+        message = r.Code == 0 ? "" : Tail(r.Output);
+        return r.Code == 0;
     }
 
     private static (int Code, string Output) Sc(params string[] args) => Run("sc.exe", args);

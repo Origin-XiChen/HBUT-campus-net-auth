@@ -47,6 +47,13 @@ public static class Autostart
     /// 卸载钩子用：只移除"指向本次安装根目录"的 Run 值。
     /// 机器上可能还有另一份绿色部署在用同一个 Run 名，不能连带删掉。
     /// </summary>
+    /// <summary>Run 键不存在时才写，避免覆盖用户自行改过的启动命令。</summary>
+    public static bool InstallIfMissing()
+    {
+        if (!string.IsNullOrEmpty(ReadValue())) return true;
+        return Install();
+    }
+
     public static bool UninstallIfOwned()
     {
         try

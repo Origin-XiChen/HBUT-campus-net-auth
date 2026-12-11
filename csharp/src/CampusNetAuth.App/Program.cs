@@ -8,8 +8,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        // service 子命令必须在任何 AppInfo 访问之前标记：DataDir 依赖这个环境变量
-        if (args.Length > 0 && args[0].Equals("service", StringComparison.OrdinalIgnoreCase))
+        // 只有 `service run` 是 SCM 入口，要切到 ProgramData；install/uninstall 是提权助手，
+        // 必须以**当前用户**身份读凭据与写用户配置（否则会去 ProgramData 找用户的 cred.bin）
+        if (args.Length > 1 && args[0].Equals("service", StringComparison.OrdinalIgnoreCase)
+            && args[1].Equals("run", StringComparison.OrdinalIgnoreCase))
             Environment.SetEnvironmentVariable("CNA_SERVICE", "1");
 
         // Velopack：处理安装/更新/卸载生命周期钩子（必须在任何 UI 之前调用）

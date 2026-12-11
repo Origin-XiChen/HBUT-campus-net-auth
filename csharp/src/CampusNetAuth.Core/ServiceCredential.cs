@@ -22,7 +22,18 @@ public static class ServiceCredential
     private const string SecretName = "CampusNetAuthSvc.Cred.v1";
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CampusNetAuth.Service.v1");
 
-    public static string FallbackPath => Path.Combine(AppInfo.DataDir, "svc-cred.bin");
+    /// <summary>服务凭据固定放 ProgramData：提权助手在用户态运行，不能落到用户的 %APPDATA% 里。</summary>
+    public static string FallbackPath => Path.Combine(ServiceDir, "svc-cred.bin");
+
+    /// <summary>测试可把服务数据目录指到自己的临时目录（生产不设这个变量）。</summary>
+    private static string ServiceDir
+    {
+        get
+        {
+            var env = Environment.GetEnvironmentVariable("CNA_SVC_DIR");
+            return string.IsNullOrWhiteSpace(env) ? AppInfo.ServiceDataDir : Path.GetFullPath(env);
+        }
+    }
 
     /// <summary>离线自检用：强制走 DPAPI 分支，避免在开发机上写真实的 LSA Secret。</summary>
     private static bool ForceDpapi =>
@@ -55,7 +66,7 @@ public static class ServiceCredential
         // 降级：机器级 DPAPI。文件必须由调用方收紧 ACL（安装助手负责）
         try
         {
-            Directory.CreateDirectory(AppInfo.DataDir);
+            Directory.CreateDirectory(ServiceDir);
             var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(password), Entropy,
                 DataProtectionScope.LocalMachine);
             File.WriteAllBytes(FallbackPath, blob);
