@@ -364,6 +364,8 @@ public static class Daemon
         {
             // 服务态用机器级凭据（SYSTEM 解不开用户 DPAPI）
             var cred = AppInfo.IsServiceMode ? ServiceCredential.Load() : CredentialStore.Load();
+            // 安装时可能因权限不足降级成 DPAPI；跑成 SYSTEM 后升回 LSA（只做一次尝试）
+            if (AppInfo.IsServiceMode) ServiceCredential.TryMigrateToLsa();
             if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
             {
                 Log.Error("尚未配置账号密码，请先运行 setup");
@@ -850,7 +852,8 @@ public static class Daemon
                 }
                 if (command == "CONFIG")
                 {
-                    var (cfgOk, cfgMsg) = ApplyConfig(_liveCfg ?? Config.Load(), arg);
+                    var (cfgOk, cfgMsg) = ApplyConfig(_liveCfg ?? Config.Load(), arg,
+                        allowRemote: !AppInfo.IsServiceMode);
                     Reply(stream, cfgOk ? "OK" : "ERR " + cfgMsg);
                     continue;
                 }
@@ -896,7 +899,8 @@ public static class Daemon
             ["version"] = AppInfo.Version,
             ["pid"] = Environment.ProcessId,
             ["portal"] = cfg.GetString("portal_host") + ":" + cfg.GetInt("portal_port", 80),
-            ["username"] = cfg.GetString("username"),
+            // 控制通道同机任何进程都能连，账号必须脱敏
+            ["username"] = Utils.MaskUser(cfg.GetString("username")),
             ["auth_owner"] = AuthGate.CurrentOwner(),
             ["auth_at"] = AuthGate.LastAuthAt(),
             ["auth_epoch"] = st.GetInt64("auth_epoch"),
@@ -910,8 +914,12 @@ public static class Daemon
     /// CONFIG 指令：界面（或提权助手）下发的配置。合并 → 归一 → 落盘 → 就地生效，
     /// 让服务态不必等重启。返回 ERR 时配置保持原样。
     /// </summary>
-    public static (bool Ok, string Message) ApplyConfig(JsonObject cfg, string payload)
+    public static (bool Ok, string Message) ApplyConfig(JsonObject cfg, string payload,
+        bool allowRemote = true)
     {
+        // 服务态不接受远程改配置：47667 是本机任意进程可连的，改 portal_host 等于
+        // 让别人指定"把校园网密码发给谁"。服务态配置只走提权助手写文件。
+        if (!allowRemote) return (false, "服务态不接受远程配置（请通过管理员安装/卸载流程写入）");
         try
         {
             if (JsonNode.Parse(payload) is not JsonObject incoming)

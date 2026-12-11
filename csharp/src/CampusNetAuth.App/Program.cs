@@ -20,7 +20,12 @@ internal static class Program
             Velopack.VelopackApp.Build()
                 // 卸载会删程序文件但不知道我们的 Run 键：只移除指向本安装根目录的值，
                 // 避免连带删掉另一份绿色部署的自启
-                .OnBeforeUninstallFastCallback(_ => Autostart.UninstallIfOwned())
+                .OnBeforeUninstallFastCallback(_ =>
+                {
+                    Autostart.UninstallIfOwned();
+                    // 服务与机器级凭据不能跟着应用一起"消失"在系统里
+                    ServiceControl.UninstallOnAppRemoval();
+                })
                 .Run();
         }
         catch { }

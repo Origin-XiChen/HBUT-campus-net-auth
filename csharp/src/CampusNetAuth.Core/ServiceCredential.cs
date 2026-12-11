@@ -70,7 +70,10 @@ public static class ServiceCredential
             var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(password), Entropy,
                 DataProtectionScope.LocalMachine);
             File.WriteAllBytes(FallbackPath, blob);
-            Log.Warn("LSA Secret 写入失败，已降级为机器级 DPAPI（安全性依赖目录 ACL）");
+            // 机器 DPAPI 的密文本机任何进程都能解，安全全押在文件 ACL 上：
+            // 目录对 Users 是可读的，所以必须单独把这个文件收紧到 SYSTEM/Administrators
+            TightenFileAcl(FallbackPath);
+            Log.Warn("LSA Secret 写入失败，已降级为机器级 DPAPI（文件已收紧到 SYSTEM/Administrators）");
             return true;
         }
         catch (Exception e)
@@ -95,6 +98,64 @@ public static class ServiceCredential
         {
             Log.Debug("读取降级凭据失败：{0}", e.Message);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 服务以 SYSTEM 跑起来后，把安装时降级成 DPAPI 的凭据升级成 LSA Secret。
+    /// 安装助手是管理员令牌，写 LSA 未必成功；系统服务一定有权限。
+    /// </summary>
+    public static bool TryMigrateToLsa()
+    {
+        try
+        {
+            if (ForceDpapi || Kind != ServiceCredentialKind.MachineDpapi) return false;
+            var password = Load();
+            if (string.IsNullOrEmpty(password)) return false;
+            if (!LsaWrite(password)) return false;
+            // 升级成功就抹掉落盘的那份（删不掉就清空）
+            if (File.Exists(FallbackPath)) File.Delete(FallbackPath);
+            if (File.Exists(FallbackPath)) File.WriteAllBytes(FallbackPath, Array.Empty<byte>());
+            Log.Info("服务凭据已从机器 DPAPI 升级为 LSA Secret");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Warn("凭据升级 LSA 失败（继续使用 DPAPI）: {0}", e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>把单个文件收紧到 SYSTEM/Administrators，去掉继承。</summary>
+    private static void TightenFileAcl(string path)
+    {
+        // 只有提权进程（安装助手）才动 ACL：普通用户改 DACL 会把自己锁在外面，
+        // 而这条路径本来就只应在安装时发生
+        if (!ServiceControl.IsElevated)
+        {
+            Log.Debug("非提权进程，跳过凭据文件 ACL 收紧");
+            return;
+        }
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("icacls")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+            };
+            foreach (var a in new[]
+                     {
+                         path, "/inheritance:r",
+                         "/grant:r", "SYSTEM:F", "Administrators:F",
+                     })
+                psi.ArgumentList.Add(a);
+            using var p = System.Diagnostics.Process.Start(psi);
+            p?.WaitForExit(5000);
+        }
+        catch (Exception e)
+        {
+            Log.Warn("收紧凭据文件权限失败：{0}", e.Message);
         }
     }
 

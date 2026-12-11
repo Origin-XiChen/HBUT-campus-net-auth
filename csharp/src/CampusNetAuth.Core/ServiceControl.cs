@@ -134,6 +134,9 @@ public static class ServiceControl
     public static (bool Ok, string Message) Install(string exePath, string? password, string? ownerSid)
     {
         if (!IsElevated) return (false, "安装系统服务需要管理员权限");
+        // 已存在时绝不继续：回滚逻辑会删服务与凭据，等于把正常安装拆掉
+        if (IsInstalled())
+            return (false, "服务已安装（" + Name + "）。要重装请先执行 service uninstall。");
 
         var steps = new List<string>();
         var dataDir = AppInfo.ServiceDataDir;
@@ -218,17 +221,45 @@ public static class ServiceControl
             if (del.Code != 0 && Query().Installed)
                 return (false, "删除服务失败：" + Tail(del.Output));
 
-            ServiceCredential.Delete();
+            var credGone = ServiceCredential.Delete();
             var cfg = Config.Sanitize(Config.Load());
             cfg["service_mode"] = "off";
             cfg["service_owner_sid"] = "";
             Config.Save(cfg);
             Autostart.InstallIfMissing();
-            return (true, "服务已卸载，已恢复登录后自启");
+            return credGone
+                ? (true, "服务已卸载，已恢复登录后自启")
+                : (true, "服务已卸载、自启已恢复，但机器级凭据删除失败——请以 SYSTEM 复核，否则旧密码仍可解");
         }
         catch (Exception e)
         {
             return (false, "卸载失败：" + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// 应用被卸载时的尽力清理：服务与机器级凭据都不能留在系统里。
+    /// Velopack 的卸载回调通常没有管理员权限，删不掉就记日志提醒用户手动执行。
+    /// </summary>
+    public static void UninstallOnAppRemoval()
+    {
+        try
+        {
+            if (!IsInstalled()) return;
+            if (!IsElevated)
+            {
+                Log.Warn("应用卸载时检测到 {0} 仍存在，但当前没有管理员权限，未能删除。" +
+                         "请以管理员执行：CampusNetAuth.exe service uninstall", Name);
+                return;
+            }
+            Sc("stop", Name);
+            Sc("delete", Name);
+            ServiceCredential.Delete();
+            Log.Info("应用卸载：系统服务与机器级凭据已清理");
+        }
+        catch (Exception e)
+        {
+            Log.Warn("应用卸载时清理服务失败: {0}", e.Message);
         }
     }
 

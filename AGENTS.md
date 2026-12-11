@@ -102,6 +102,14 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 9. **脱敏不能弄坏测试**：修改 `RSA_GOLDEN` 或 README 对拍明文后，必须用同一自检密钥
    重算期望密文，保证黄金向量仍可验证；不得留下失效向量或只改一半。
 10. **提交身份用 GitHub noreply**：不要把真实邮箱写进 `user.email`、提交说明或公开评论。
+12. **服务态的安全边界（V1.3.0 起）**：
+    - 47667 端口同机任意进程可连 → **服务态拒绝 `CONFIG`**（否则别人能改 `portal_host`，
+      把校园网密码发到他指定的主机）；`SNAP` 里的账号必须脱敏。
+    - 服务凭据优先 LSA；降级成机器 DPAPI 时，那个文件必须单独 `icacls` 收紧到
+      SYSTEM/Administrators（目录对 Users 可读），且服务跑成 SYSTEM 后要尝试升回 LSA。
+    - 服务已存在时 `service install` 必须**直接拒绝**——回滚逻辑会删服务与凭据。
+    - 卸载应用前必须先 `service uninstall`；Velopack 卸载回调只做尽力清理，
+      没管理员权限时只记日志（服务残留会带着机器级密码）。
 11. **本地证据不外发**：`probe/` 抓包、`config.json`、`state.json`、`.workbuddy/`、
     日志、截图均可能含真实信息，只限本机排障，绝不提交、上传或贴到公开评论。
 

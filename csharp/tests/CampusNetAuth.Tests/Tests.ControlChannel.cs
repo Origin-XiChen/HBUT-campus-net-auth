@@ -48,6 +48,12 @@ public static class ControlChannelTests
         Assert.True(obj != null, "快照应是 JSON 对象");
         Assert.Equal("user", obj!["mode"]?.GetValue<string>() ?? "", "非服务态应报 user");
         Assert.True(obj["stats"] is JsonObject, "应带累计统计");
+        // 控制通道同机任意进程可连，账号必须脱敏
+        var cfgUser = Config.Sanitize(Config.Defaults());
+        cfgUser["username"] = "1234567890";
+        var masked = Daemon.SnapshotJson(cfgUser);
+        Assert.DoesNotContain("1234567890", masked, "SNAP 不应回显完整账号");
+        Assert.Contains("12******90", masked, "应脱敏为 12******90");
         var events = obj["events"] as JsonArray;
         Assert.True(events != null && events.Count <= 8, "事件最多 8 条");
     }
@@ -61,6 +67,11 @@ public static class ControlChannelTests
         Assert.Equal(45, cfg.GetInt("interval"), "interval 应就地生效");
         Assert.Equal(5, cfg.GetInt("offline_interval"), "归一后下限 5 秒");
         Assert.Equal(45, Config.Load().GetInt("interval"), "应写入 config.json");
+
+        // 服务态必须拒绝远程改配置：否则同机任何进程都能把凭据发到别的主机
+        var (remote, remoteMsg) = Daemon.ApplyConfig(cfg, "{\"interval\":30}", allowRemote: false);
+        Assert.False(remote, "服务态应拒绝 CONFIG");
+        Assert.Contains("服务态", remoteMsg, "应说明拒绝原因");
 
         var before = cfg.GetInt("interval", 0);
         var (bad, msg) = Daemon.ApplyConfig(cfg, "{oops");
