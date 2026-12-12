@@ -520,7 +520,6 @@ public sealed class ApiServer : IDisposable
 
         LogoutPause.Clear();
         var client = new PortalClient(cfg);
-        ProxyGuard.MaybeClear(cfg, "界面立即连接前清理系统代理", client);
 
         var (online, _) = client.CheckOnline();
         if (online == true)

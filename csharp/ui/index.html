@@ -925,8 +925,7 @@ input{font-family:inherit;font-size:inherit}
             <div class="card-head">
               <div class="card-head-main">
                 <div class="card-title">系统代理守卫</div>
-                <div class="card-sub">开机前若开着代理，认证前会先关闭系统代理与 PAC，
-                  避免节点连不上导致网页打不开</div>
+                <div class="card-sub">仅在登录自启时清理残留的本机代理。间隔 30 秒检查两次，保留有监听的代理和 PAC</div>
               </div>
               <div class="switch" id="swProxyGuard"></div>
             </div>
@@ -1715,7 +1714,7 @@ $('#swProxyGuard').onclick = async () => {
     if (r && r.ok){
       swProxyGuardVal = want;
       endSwitch(el, want);
-      toast(want ? '已开启代理守卫：认证前会自动关闭系统代理'
+      toast(want ? '已开启代理守卫：登录自启时检查残留的本机代理'
                  : '已关闭代理守卫：程序不再碰你的代理设置');
       load();
     } else {
