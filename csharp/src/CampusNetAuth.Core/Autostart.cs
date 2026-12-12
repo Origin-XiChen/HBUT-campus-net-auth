@@ -5,7 +5,7 @@ namespace CampusNetAuth;
 /// <summary>HKCU Run 键自启（当前用户级，无需管理员）。</summary>
 public static class Autostart
 {
-    public static string Command() => $"\"{AppInfo.ExePath}\" daemon";
+    public static string Command() => $"\"{AppInfo.ExePath}\" daemon --autostart";
 
     public static bool Install()
     {
@@ -92,7 +92,7 @@ public static class Autostart
 
     /// <summary>
     /// 自启命令自愈（与 Python 版同语义）：Run 键指向的文件已不存在，或指向
-    /// 当前目录的旧格式命令（VBS/旧参数）时，改写成 "&lt;当前 exe&gt; daemon"。
+    /// 当前目录的旧格式命令（VBS/旧参数）时，改写成 "&lt;当前 exe&gt; daemon --autostart"。
     /// 指向"另一份仍然存在的安装"时不动手——测试副本不得劫持真实安装；
     /// 但安装版是唯一正规入口，迁移期旧绿色副本的 Run 值会被接管。
     /// </summary>

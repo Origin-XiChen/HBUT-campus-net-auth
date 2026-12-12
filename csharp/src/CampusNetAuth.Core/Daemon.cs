@@ -336,7 +336,7 @@ public static class Daemon
         }
     }
 
-    public static int Run(JsonObject cfg)
+    public static int Run(JsonObject cfg, bool autostart = false)
     {
         // 服务态与用户态只能有一个在跑：服务已托管时用户态守护直接退出，不抢端口也不弹通知
         // 先查注册表（廉价）：没装服务就不去 spawn sc.exe，避免每次启动都拖慢
@@ -358,6 +358,7 @@ public static class Daemon
             return 1;
         }
 
+        using var lifetime = new CancellationTokenSource();
         WritePid();
         DaemonGuard.ClearManualStop();
         try
@@ -376,17 +377,8 @@ public static class Daemon
             // CONFIG 指令要就地修改运行中的配置：控制通道拿不到局部变量，用静态引用
             _liveCfg = cfg;
 
-            // 开机先过代理守卫（校内一律关；校外只关死代理）
-            try
-            {
-                var (_, changed) = ProxyGuard.MaybeClear(cfg, "守护启动：认证前清理系统代理", client);
-                if (changed)
-                    EventLog.Record("proxy", "检测到系统代理已开启，已自动关闭以保证网页可用");
-            }
-            catch (Exception e)
-            {
-                Log.Debug("启动时清理代理失败（已忽略）: {0}", e.Message);
-            }
+            if (autostart && !AppInfo.IsServiceMode && cfg.GetString("proxy_guard", "auto") == "auto")
+                _ = ProxyGuard.CheckAtLogonAsync(lifetime.Token);
 
             var username = cfg.GetString("username");
             var interval = cfg.GetInt("interval", 30);
@@ -753,6 +745,7 @@ public static class Daemon
         }
         finally
         {
+            lifetime.Cancel();
             _liveCfg = null;
             try { listener.Stop(); } catch { }
             RemovePid();

@@ -3,31 +3,24 @@ namespace CampusNetAuth.Tests;
 /// <summary>系统代理守卫的决策矩阵与 PAC/代理串解析（不碰真实注册表）。</summary>
 public static class ProxyGuardTests
 {
-    /// <summary>四种输入组合下的"是否关代理"必须与设计文档一致。</summary>
     public static void DecisionMatrix()
     {
-        var off = ProxyGuard.Decide("off", true, true, false);
-        Assert.False(off.Disable, "关闭功能时一律不碰");
-
-        var explicitAction = ProxyGuard.Decide("auto", null, true, true);
-        Assert.True(explicitAction.Disable, "界面/CLI 显式动作应关闭");
-
-        var onCampus = ProxyGuard.Decide("auto", true, true, true);
-        Assert.True(onCampus.Disable, "校园网内应关闭");
-        Assert.False(onCampus.OffCampusDeadProxy, "校园网内不算死代理");
-
-        var offCampusNoProxy = ProxyGuard.Decide("auto", false, false, null);
-        Assert.False(offCampusNoProxy.Disable, "校外没开代理不该动");
-
-        var offCampusAlive = ProxyGuard.Decide("auto", false, true, true);
-        Assert.False(offCampusAlive.Disable, "校外代理还活着不该动");
-
-        var offCampusUnknown = ProxyGuard.Decide("auto", false, true, null);
-        Assert.False(offCampusUnknown.Disable, "无法判断端口时保守不动");
-
-        var offCampusDead = ProxyGuard.Decide("auto", false, true, false);
-        Assert.True(offCampusDead.Disable, "校外死代理应关闭");
-        Assert.True(offCampusDead.OffCampusDeadProxy, "应标记为死代理，日志要区分");
+        var local = new ProxyGuard.ProxyState(true, "127.0.0.1:7890", "", false, true, "");
+        Assert.False(ProxyGuard.ShouldClear(local, local, "off", []), "等待期间关闭守卫");
+        Assert.False(ProxyGuard.ShouldClear(local, local with { Server = "localhost:8080" },
+            "auto", []), "等待期间切换代理");
+        Assert.False(ProxyGuard.ShouldClear(local, local, "auto", [7890]), "等待期间客户端启动");
+        Assert.True(ProxyGuard.ShouldClear(local, local, "auto", []), "登录时本机端口无人监听");
+        Assert.False(ProxyGuard.IsStale(local, [7890]), "客户端已启动或在宽限期内启动");
+        Assert.False(ProxyGuard.IsStale(local with { Enabled = false }, []), "代理已关闭");
+        Assert.False(ProxyGuard.IsStale(local with { Pac = "example.pac" }, []), "保留 PAC");
+        Assert.False(ProxyGuard.IsStale(local with { PacWpad = true }, []), "保留自动检测");
+        var multi = local with { Server = "http=localhost:7890;https=[::1]:8080" };
+        Assert.False(ProxyGuard.IsStale(multi, [8080]), "任一端口有监听就保留");
+        Assert.True(ProxyGuard.IsStale(multi, []), "所有本机端口均无监听");
+        foreach (var server in new[] { "", "proxy.example:8080", "localhost:0", "localhost:65536",
+                     "localhost:7890;invalid", "localhost:7890;proxy.example:8080" })
+            Assert.False(ProxyGuard.IsStale(local with { Server = server }, []), "保留非本机或未知配置");
     }
 
     /// <summary>PAC / ProxyServer 串解析：支持 host:port、scheme://host:port、分号分隔。</summary>

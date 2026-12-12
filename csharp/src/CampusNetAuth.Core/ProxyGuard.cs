@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
@@ -6,8 +6,7 @@ using Microsoft.Win32;
 namespace CampusNetAuth;
 
 /// <summary>
-/// 系统代理守卫：开机/认证前处理 WinINET 系统代理与 PAC。
-/// 规则：校园网内一律关；校外只关"死代理"（本地代理端口无人监听）。
+/// 登录自启时检查残留的本机代理。手动关闭与恢复独立于自动检查。
 /// </summary>
 public static class ProxyGuard
 {
@@ -43,10 +42,10 @@ public static class ProxyGuard
 
     /// <summary>关闭系统代理与 PAC（幂等）。changed 只在真正写入成功时为真。</summary>
     public static (bool Ok, bool Changed, ProxyState Before) Disable(
-        string reason = "开机自动认证前清理代理", bool record = true)
+        string reason = "开机自动认证前清理代理", bool record = true, ProxyState? expected = null)
     {
         var st = GetState();
-        if (!st.Active) return (true, false, st);
+        if (!st.Active || (expected != null && st != expected)) return (true, false, st);
 
         if (record)
         {
@@ -71,6 +70,8 @@ public static class ProxyGuard
             }
         }
 
+        // 备份期间客户端可能已改写设置。自动路径只改 ProxyEnable。
+        if (expected != null && GetState() != expected) return (true, false, st);
         var ok = true;
         if (st.Enabled) ok = WriteDword("ProxyEnable", 0) && ok;
         if (st.Pac.Length > 0) ok = DeleteValue("AutoConfigURL") && ok;
@@ -113,72 +114,46 @@ public static class ProxyGuard
         return (true, "已恢复关闭前的代理设置");
     }
 
-    /// <summary>
-    /// 统一入口：校园网内一律关；校外只关死代理（本地端口无人监听）；
-    /// client 为 null 表示显式动作，只看配置。
-    /// </summary>
-    public static (bool Ok, bool Changed) MaybeClear(JsonObject cfg, string reason,
-        PortalClient? client = null)
+    internal static bool IsStale(ProxyState state, IEnumerable<int> listeningPorts)
     {
-        try
-        {
-            var mode = cfg.GetString("proxy_guard", "auto");
-            if (string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase)) return (true, false);
+        if (!state.Enabled || state.Pac.Length != 0 || state.PacWpad) return false;
+        var endpoints = Endpoints(state.Server);
+        if (endpoints.Count == 0 || endpoints.Count != state.Server.Split(';',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length)
+            return false;
 
-            // onCampus = null 表示显式动作（界面/CLI 按钮），不看门户可达性
-            bool? onCampus = null;
-            if (client != null)
-            {
-                try { onCampus = client.PortalReachable(); }
-                catch { onCampus = false; }
-            }
-
-            var active = false;
-            bool? alive = null;
-            if (onCampus == false)
-            {
-                var st = GetState();
-                active = st.Active;
-                alive = active ? LocalEndpointAlive(st.Server) : null;
-            }
-
-            var (disable, offCampusDeadProxy) = Decide(mode, onCampus, active, alive);
-            if (!disable)
-            {
-                if (onCampus == false && active)
-                    Log.Debug("校外的系统代理仍可用（端口有监听或无法判断），跳过代理守卫");
-                return (true, false);
-            }
-
-            if (offCampusDeadProxy) reason += "（校外死代理）";
-            var (ok, changed, _) = Disable(reason);
-            return (ok, changed);
-        }
-        catch (Exception e)
-        {
-            Log.Debug("代理守卫失败（已忽略）: {0}", e.Message);
-            return (false, false);
-        }
+        // 只接受明确的回环地址。任一端口有监听（含通配绑定）就保留整组配置。
+        return endpoints.All(ep => ep.Host.ToLowerInvariant() is
+            ("127.0.0.1" or "localhost" or "[::1]" or "::1")
+            && ep.Port is > 0 and <= 65535 && !listeningPorts.Contains(ep.Port));
     }
 
-    /// <summary>
-    /// 代理守卫的决策部分（纯函数，便于离线测试）：
-    ///   off            → 不碰
-    ///   显式动作        → 关（onCampus 为 null）
-    ///   校园网内        → 关（代理多半因未认证连不通节点）
-    ///   校外 + 无代理    → 不碰
-    ///   校外 + 代理活着  → 不碰（可能是用户上网的依靠）
-    ///   校外 + 死代理    → 关
-    /// </summary>
-    public static (bool Disable, bool OffCampusDeadProxy) Decide(
-        string mode, bool? onCampus, bool proxyActive, bool? endpointAlive)
+    internal static bool ShouldClear(ProxyState initial, ProxyState current, string mode,
+        IEnumerable<int> listeningPorts) =>
+        mode == "auto" && current == initial && IsStale(current, listeningPorts);
+
+    internal static async Task CheckAtLogonAsync(CancellationToken token)
     {
-        if (string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase)) return (false, false);
-        if (onCampus == null) return (true, false);
-        if (onCampus == true) return (true, false);
-        if (!proxyActive) return (false, false);
-        if (endpointAlive != false) return (false, false);
-        return (true, true);
+        static IEnumerable<int> Ports() => IPGlobalProperties.GetIPGlobalProperties()
+            .GetActiveTcpListeners().Select(ep => ep.Port);
+
+        try
+        {
+            var initial = GetState();
+            if (!IsStale(initial, Ports())) return;
+            // 不阻塞认证，给随登录启动的代理客户端留出时间。
+            await Task.Delay(TimeSpan.FromSeconds(30), token);
+            if (!ShouldClear(initial, GetState(), Config.Load().GetString("proxy_guard", "auto"),
+                    Ports())) return;
+            token.ThrowIfCancellationRequested();
+            if (Disable("登录自启：本机代理端口两次检查均无监听", expected: initial).Changed)
+                EventLog.Record("proxy", "已关闭登录时残留的本机代理");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception e)
+        {
+            Log.Debug("跳过代理清理: {0}", e.Message);
+        }
     }
 
     public static List<(string Host, int Port)> Endpoints(string server)
@@ -199,31 +174,6 @@ public static class ProxyGuard
                 result.Add((part[..idx], port));
         }
         return result;
-    }
-
-    /// <summary>系统代理指向的**本机**端口是否有人监听：true/false/null（无法判断）。</summary>
-    public static bool? LocalEndpointAlive(string server, int timeoutMs = 400)
-    {
-        var eps = Endpoints(server)
-            .Where(e => e.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
-                        || e.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-                        || e.Host == "::1")
-            .ToList();
-        if (eps.Count == 0) return null;
-        foreach (var (host, port) in eps)
-        {
-            try
-            {
-                using var tcp = new TcpClient();
-                if (tcp.ConnectAsync(host, port).Wait(timeoutMs))
-                    return true;
-            }
-            catch
-            {
-                // 连接失败 = 该端口无人监听，继续看下一个端点
-            }
-        }
-        return false;
     }
 
     private static bool ReadDword(string name)
