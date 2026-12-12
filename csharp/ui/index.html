@@ -688,6 +688,7 @@ input{font-family:inherit;font-size:inherit}
               需要一次管理员授权（UAC）· 校园网密码会以机器级方式另存一份<br>
               服务模式下不再管理系统代理，通知会在登录后补弹
             </div>
+            <div class="hint" id="svcOpHint" style="margin-top:10px;min-height:16px"></div>
           </div>
         </div>
 
@@ -1962,6 +1963,44 @@ function fillSvc(st){
     '</span><span class="svc-ev-d">' + esc(e.msg || e.type || '') + '</span></div>').join('');
 }
 
+async function runSvcOp(verb, btn){
+  const hint = $('#svcOpHint');
+  const setHint = t => { if (hint) hint.textContent = t || ''; };
+  if (btn) busy(true, btn, '等待授权…');
+  setHint('正在请求管理员权限…（没看到 UAC 弹窗，多半是杀软把提权拦了）');
+
+  let started;
+  try { started = await post('/api/service/' + verb, {}); }
+  catch(e){ if (btn) busy(false, btn); setHint(''); toast('操作失败：' + e, 4200); return; }
+  if (!started || !started.ok){
+    if (btn) busy(false, btn);
+    setHint(started && started.message ? started.message : '');
+    toast((started && started.message) || '无法开始操作', 4600);
+    return;
+  }
+
+  const t0 = Date.now();
+  const timer = setInterval(async () => {
+    if (Date.now() - t0 > 190000){
+      clearInterval(timer);
+      if (btn) busy(false, btn);
+      setHint('');
+      toast('操作超时（190s），请看服务日志', 4200);
+      return;
+    }
+    let op;
+    try { op = await api('/api/service/op'); } catch { return; }
+    if (!op) return;
+    if (op.running){ setHint(op.message || '正在执行…'); return; }
+
+    clearInterval(timer);
+    if (btn) busy(false, btn);
+    setHint(op.message || '');
+    toast((op.ok ? '✓ ' : '') + (op.message || (op.ok ? '已完成' : '未完成')), op.ok ? 3600 : 6500);
+    loadSvc();
+  }, 900);
+}
+
 $('#btnSvcInstall').onclick = () => {
   confirmDialog({
     title: '启用「开机即认证」（实验性）',
@@ -1980,20 +2019,7 @@ $('#btnSvcInstall').onclick = () => {
       + '<span>我了解以上取舍，并确认继续</span></label>',
     onOk: async () => {
       if (!($('#svcAck') && $('#svcAck').checked)){ toast('请先勾选「我了解」', 3200); return; }
-      const btn = $('#btnSvcInstall');
-      busy(true, btn, '正在提权…');
-      try {
-        const r = await post('/api/service/install', {});
-        busy(false, btn);
-        if (r && r.ok){
-          toast('服务已安装，正在刷新状态…', 3200);
-          await loadSvc();
-          return;
-        }
-        // 正式版没有开放安装：停在预览态，让人先看清最终形态
-        if (r && String(r.message || '').indexOf('仅在开发版') >= 0) showSvc('preview');
-        toast((r && r.message) || '安装未完成', 4600);
-      } catch(e){ busy(false, btn); toast('安装失败：' + e, 3600); }
+      runSvcOp('install', $('#btnSvcInstall'));
     },
   });
 };
@@ -2004,23 +2030,11 @@ $('#btnSvcUninstall').onclick = () => {
     okText: '卸载',
     html: '<div>卸载后不再在登录前认证，改回「登录后自动启动」。'
       + '机器级保存的密码与会一并清除。</div>',
-    onOk: async () => {
-      try {
-        const r = await post('/api/service/uninstall', {});
-        if (r && r.ok){ showSvc('off'); toast('系统服务已卸载'); }
-        else toast((r && r.message) || '卸载失败', 4200);
-      } catch(e){ toast('卸载失败：' + e, 3600); }
-    },
+    onOk: () => runSvcOp('uninstall', null),
   });
 };
 
-$('#btnSvcRestart').onclick = async () => {
-  try {
-    const r = await post('/api/service/restart', {});
-    toast(r && r.ok ? '服务已重启' : ((r && r.message) || '重启失败'), 3600);
-    if (r && r.ok) loadSvc();
-  } catch(e){ toast('重启失败：' + e, 3600); }
-};
+$('#btnSvcRestart').onclick = () => runSvcOp('restart', $('#btnSvcRestart'));
 
 $('#btnProxyOff').onclick = async () => {
   const btn = $('#btnProxyOff');  if (btn.disabled) return;

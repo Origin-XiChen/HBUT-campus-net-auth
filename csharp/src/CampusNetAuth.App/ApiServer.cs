@@ -150,8 +150,14 @@ public sealed class ApiServer : IDisposable
                         ["ok"] = false,
                         ["message"] = "开机认证是实验性功能：请先到「设置 → 开发人员设置」打开开关",
                     });
-                var (okv, msgv) = Elevation.RunServiceVerb(path[(path.LastIndexOf('/') + 1)..]);
-                return JsonResponse(new JsonObject { ["ok"] = okv, ["message"] = msgv });
+                return JsonResponse(StartServiceOp(path[(path.LastIndexOf('/') + 1)..]));
+
+            case "/api/service/op":
+                return JsonResponse(_svcOp?.DeepClone() as JsonObject ?? new JsonObject
+                {
+                    ["running"] = false,
+                    ["message"] = "",
+                });
             case "/api/logout":
                 return JsonResponse(Logout());
             case "/api/log":
@@ -830,6 +836,44 @@ public sealed class ApiServer : IDisposable
         {
             return "（暂无日志）" + e.Message;
         }
+    }
+
+    /// <summary>最近一次服务操作的状态：提权要等 UAC，不能同步阻塞界面请求。</summary>
+    private static volatile JsonObject? _svcOp;
+    private static readonly object SvcOpLock = new();
+
+    private static JsonObject StartServiceOp(string verb)
+    {
+        lock (SvcOpLock)
+        {
+            if (_svcOp?["running"]?.GetValue<bool>() == true)
+                return new JsonObject { ["ok"] = false, ["message"] = "上一个服务操作还在进行，请稍候" };
+            _svcOp = new JsonObject
+            {
+                ["verb"] = verb,
+                ["running"] = true,
+                ["ok"] = false,
+                ["message"] = "正在请求管理员权限…",
+                ["started_at"] = Utils.Now(),
+            };
+        }
+
+        var v = verb;
+        Task.Run(() =>
+        {
+            var (ok, message) = Elevation.RunServiceVerb(v);
+            _svcOp = new JsonObject
+            {
+                ["verb"] = v,
+                ["running"] = false,
+                ["ok"] = ok,
+                ["message"] = message,
+                ["done_at"] = Utils.Now(),
+            };
+            Log.Info("服务操作 {0} 结束：{1}", v, message);
+        });
+
+        return new JsonObject { ["ok"] = true, ["pending"] = true, ["message"] = "正在请求管理员权限…" };
     }
 
     /// <summary>

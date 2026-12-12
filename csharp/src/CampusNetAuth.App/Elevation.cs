@@ -30,6 +30,7 @@ internal static class Elevation
                 $"cna-svc-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.json");
             psi.ArgumentList.Add("--result");
             psi.ArgumentList.Add(result);
+            Log.Info("请求管理员权限：service {0}（{1}）", verb, AppInfo.ExePath);
             var p = Process.Start(psi);
             if (p == null) return (false, "无法启动提权进程");
             if (!p.WaitForExit(180_000))
@@ -37,7 +38,11 @@ internal static class Elevation
             var message = TryReadMessage(result);
             try { if (File.Exists(result)) File.Delete(result); } catch { }
             if (!string.IsNullOrWhiteSpace(message))
+            {
+                Log.Info("提权进程返回：exit={0} | {1}", p.ExitCode, message);
                 return (p.ExitCode == 0, message);
+            }
+            Log.Warn("提权进程没有任何结果输出：exit={0}", p.ExitCode);
             return p.ExitCode == 0
                 ? (true, "已执行")
                 : (false, "执行失败（退出码 " + p.ExitCode + "），详情见 service status 或日志");
