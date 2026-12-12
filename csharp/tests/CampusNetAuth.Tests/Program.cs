@@ -244,6 +244,7 @@ public static class Program
         Run("控制通道（归属落盘）", ControlChannelTests.AuthOwnerPersisted);
         Run("控制通道（SNAP 快照）", ControlChannelTests.SnapshotIsSingleLine);
         Run("控制通道（CONFIG 指令）", ControlChannelTests.ConfigCommandApplies);
+        Run("服务配置（写到指定路径）", ControlChannelTests.SaveAtWritesGivenPath);
 
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0

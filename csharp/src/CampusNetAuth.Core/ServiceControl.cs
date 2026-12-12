@@ -173,6 +173,14 @@ public static class ServiceControl
             credWritten = true;
             steps.Add("凭据已写入（" + ServiceCredential.Kind + "）");
 
+            // 用户态守护还占着 47667 的话，服务一起来就绑定失败、直接退出 1
+            if (Daemon.Stop(4)) steps.Add("已停止用户态守护（释放控制端口）");
+
+            // 服务读的是 ProgramData 下那份配置；只写用户的 %APPDATA% 会让它认成"没配账号"
+            var userCfg = Config.Sanitize(Config.Load());
+            Config.SaveAt(Path.Combine(dataDir, "config.json"), userCfg);
+            steps.Add("服务配置已写入 ProgramData");
+
             var binPath = $"\"{exePath}\" service run";
             var create = Sc("create", Name, "binPath=", binPath, "start=", "auto",
                 "obj=", "LocalSystem", "DisplayName=", DisplayName);
@@ -190,8 +198,11 @@ public static class ServiceControl
             var start = Sc("start", Name);
             if (start.Code != 0)
             {
+                var detail = Tail(start.Output);
+                var why = ServiceLogTail();
                 Rollback("服务启动失败");
-                return (false, "服务创建成功但启动失败：" + Tail(start.Output));
+                return (false, "服务已创建但启动失败（" + detail + "）。"
+                               + (why.Length > 0 ? "服务日志：" + why : "服务日志为空，可用 `service status` 复核"));
             }
             steps.Add("服务已启动");
 
@@ -270,6 +281,22 @@ public static class ServiceControl
         for (var i = 0; i < 30 && IsRunning(); i++) Thread.Sleep(200);
         var start = Sc("start", Name);
         return start.Code == 0 ? (true, "服务已重启") : (false, "重启失败：" + Tail(start.Output));
+    }
+
+    /// <summary>服务启动失败时最有用的就是它的日志尾部（SYSTEM 写在 ProgramData）。</summary>
+    private static string ServiceLogTail()
+    {
+        try
+        {
+            var log = Path.Combine(AppInfo.ServiceDataDir, "campusnet.log");
+            if (!File.Exists(log)) return "";
+            var lines = File.ReadAllLines(log);
+            return string.Join(" / ", lines.Reverse().Take(3).Reverse().Select(l => l.Trim()));
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     private static bool TightenAcl(string dir, out string message)

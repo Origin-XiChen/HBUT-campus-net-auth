@@ -534,66 +534,104 @@ internal static class Cli
     /// <summary>
     /// `service` 子命令：`run` 是 SCM 的入口（binPath 指向它），其余是提权助手的动作。
     /// 数据目录由 CNA_SERVICE=1 决定（ProgramData），不读写用户的 %APPDATA%。
+    /// 带 --result &lt;path&gt; 时把 {ok,message} 写进去——提权进程没有共享控制台，
+    /// 界面只能靠这个文件知道"到底为什么失败"。
     /// </summary>
     private static int CmdService(string[] args)
     {
         var sub = args.Length > 1 ? args[1].ToLowerInvariant() : "";
-        switch (sub)
+        var resultPath = ValueAfter(args, "--result");
+        var (code, message) = sub switch
         {
-            case "run":
+            "run" => RunService(),
+            "status" => ShowServiceStatus(),
+            "install" => InstallService(),
+            "uninstall" => UninstallService(),
+            "restart" => RestartService(),
+            _ => Usage(),
+        };
+        if (message.Length > 0) Console.WriteLine(message);
+        if (!string.IsNullOrWhiteSpace(resultPath))
+        {
+            try
             {
-                var cfg = Config.Load();
-                Log.SetLevel(cfg.GetString("log_level", "INFO"));
-                Log.Info("以 Windows 服务身份启动 | 数据目录={0} | 凭据={1}",
-                    AppInfo.DataDir, ServiceCredential.Kind);
-                return Daemon.Run(cfg);
-            }
-            case "status":
-            {
-                ConsoleHost.Ensure();
-                var s = ServiceControl.Query();
-                Console.WriteLine($"服务名   : {ServiceControl.Name}");
-                Console.WriteLine($"已安装   : {(s.Installed ? "是" : "否")}");
-                Console.WriteLine($"运行中   : {(s.Running ? $"是 (PID {s.Pid})" : "否")}");
-                Console.WriteLine($"启动类型 : {s.StartType}");
-                Console.WriteLine($"版本     : {s.Version ?? "—"}");
-                Console.WriteLine($"程序     : {s.ImagePath ?? "—"}");
-                Console.WriteLine($"数据目录 : {AppInfo.ServiceDataDir}");
-                Console.WriteLine($"凭据类型 : {ServiceCredential.Kind}");
-                return 0;
-            }
-            case "install":
-            {
-                ConsoleHost.Ensure();
-                var password = CredentialStore.Load();
-                if (string.IsNullOrEmpty(password))
+                File.WriteAllText(resultPath, new JsonObject
                 {
-                    Console.Error.WriteLine("当前 Windows 账号还没有保存校园网密码：先打开界面登录一次再启用。");
-                    return 2;
-                }
-                var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
-                var (ok, msg) = ServiceControl.Install(AppInfo.ExePath, password, sid);
-                Console.WriteLine(msg);
-                return ok ? 0 : 1;
+                    ["ok"] = code == 0,
+                    ["message"] = message,
+                }.ToJsonString());
             }
-            case "uninstall":
+            catch
             {
-                ConsoleHost.Ensure();
-                var (ok, msg) = ServiceControl.Uninstall();
-                Console.WriteLine(msg);
-                return ok ? 0 : 1;
+                // 结果文件写不出来时只能靠退出码
             }
-            case "restart":
-            {
-                ConsoleHost.Ensure();
-                var (ok, msg) = ServiceControl.Restart();
-                Console.WriteLine(msg);
-                return ok ? 0 : 1;
-            }
-            default:
-                ConsoleHost.Ensure();
-                Console.WriteLine("用法: service run | status | install | uninstall | restart");
-                return 2;
         }
+        return code;
     }
+
+    private static (int Code, string Message) RunService()
+    {
+        var cfg = Config.Load();
+        Log.SetLevel(cfg.GetString("log_level", "INFO"));
+        Log.Info("以 Windows 服务身份启动 | 数据目录={0} | 凭据={1}",
+            AppInfo.DataDir, ServiceCredential.Kind);
+        return (Daemon.Run(cfg), "");
+    }
+
+    private static (int Code, string Message) ShowServiceStatus()
+    {
+        ConsoleHost.Ensure();
+        var s = ServiceControl.Query();
+        var sb = new StringBuilder();
+        sb.AppendLine($"服务名   : {ServiceControl.Name}");
+        sb.AppendLine($"已安装   : {(s.Installed ? "是" : "否")}");
+        sb.AppendLine($"运行中   : {(s.Running ? $"是 (PID {s.Pid})" : "否")}");
+        sb.AppendLine($"启动类型 : {s.StartType}");
+        sb.AppendLine($"版本     : {s.Version ?? "—"}");
+        sb.AppendLine($"程序     : {s.ImagePath ?? "—"}");
+        sb.AppendLine($"数据目录 : {AppInfo.ServiceDataDir}");
+        sb.AppendLine($"凭据类型 : {ServiceCredential.Kind}");
+        var cfgPath = Path.Combine(AppInfo.ServiceDataDir, "config.json");
+        sb.Append($"服务配置 : {(File.Exists(cfgPath) ? "已写入" : "缺失（服务会因无账号而退出 1）")}");
+        return (0, sb.ToString());
+    }
+
+    private static (int Code, string Message) InstallService()
+    {
+        ConsoleHost.Ensure();
+        var password = CredentialStore.Load();
+        if (string.IsNullOrEmpty(password))
+            return (2, "当前 Windows 账号还没有保存校园网密码：先打开界面登录一次再启用。");
+        var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+        var (ok, msg) = ServiceControl.Install(AppInfo.ExePath, password, sid);
+        return (ok ? 0 : 1, msg);
+    }
+
+    private static (int Code, string Message) UninstallService()
+    {
+        ConsoleHost.Ensure();
+        var (ok, msg) = ServiceControl.Uninstall();
+        return (ok ? 0 : 1, msg);
+    }
+
+    private static (int Code, string Message) RestartService()
+    {
+        ConsoleHost.Ensure();
+        var (ok, msg) = ServiceControl.Restart();
+        return (ok ? 0 : 1, msg);
+    }
+
+    private static (int Code, string Message) Usage()
+    {
+        ConsoleHost.Ensure();
+        return (2, "用法: service run | status | install | uninstall | restart [--result <file>]");
+    }
+
+    private static string? ValueAfter(string[] args, string name)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+            if (args[i].Equals(name, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+        return null;
+    }
+
 }

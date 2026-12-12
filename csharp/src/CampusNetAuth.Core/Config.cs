@@ -109,11 +109,15 @@ public static class Config
         return Sanitize(cfg);
     }
 
-    public static void Save(JsonObject cfg)
+    public static void Save(JsonObject cfg) => SaveAt(AppInfo.ConfigPath, cfg);
+
+    /// <summary>写到指定路径（服务态配置在 ProgramData，与用户的 %APPDATA% 是两份）。</summary>
+    public static void SaveAt(string path, JsonObject cfg)
     {
         try
         {
-            Json.SaveAtomic(AppInfo.ConfigPath, cfg);
+            Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
+            Json.SaveAtomic(path, cfg);
         }
         catch (Exception e)
         {

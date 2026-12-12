@@ -58,6 +58,18 @@ public static class ControlChannelTests
         Assert.True(events != null && events.Count <= 8, "事件最多 8 条");
     }
 
+    /// <summary>服务配置要写到 ProgramData 那一份，不能只写用户的。</summary>
+    public static void SaveAtWritesGivenPath()
+    {
+        var path = Path.Combine(AppInfo.DataDir, "svc", "config.json");
+        var cfg = Config.Sanitize(Config.Defaults());
+        cfg["username"] = "1234567890";
+        Config.SaveAt(path, cfg);
+        Assert.True(File.Exists(path), "应写到指定路径");
+        var back = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
+        Assert.Equal("1234567890", back?.GetString("username") ?? "", "内容应可读回");
+    }
+
     /// <summary>CONFIG 指令：合法配置合并生效并落盘；坏 JSON 必须拒绝且不改配置。</summary>
     public static void ConfigCommandApplies()
     {

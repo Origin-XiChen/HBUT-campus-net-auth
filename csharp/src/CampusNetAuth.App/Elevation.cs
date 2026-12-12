@@ -25,10 +25,19 @@ internal static class Elevation
             };
             psi.ArgumentList.Add("service");
             psi.ArgumentList.Add(verb);
+            // 提权进程有自己的控制台，界面拿不到它的输出：让它把结果写成文件
+            var result = Path.Combine(Path.GetTempPath(),
+                $"cna-svc-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.json");
+            psi.ArgumentList.Add("--result");
+            psi.ArgumentList.Add(result);
             var p = Process.Start(psi);
             if (p == null) return (false, "无法启动提权进程");
             if (!p.WaitForExit(180_000))
                 return (false, "提权进程超时（180s），请看服务日志");
+            var message = TryReadMessage(result);
+            try { if (File.Exists(result)) File.Delete(result); } catch { }
+            if (!string.IsNullOrWhiteSpace(message))
+                return (p.ExitCode == 0, message);
             return p.ExitCode == 0
                 ? (true, "已执行")
                 : (false, "执行失败（退出码 " + p.ExitCode + "），详情见 service status 或日志");
@@ -42,4 +51,21 @@ internal static class Elevation
             return (false, "提权失败：" + e.Message);
         }
     }
+
+    private static string? TryReadMessage(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))
+                as System.Text.Json.Nodes.JsonObject;
+            var msg = json?["message"]?.GetValue<string>();
+            return string.IsNullOrWhiteSpace(msg) ? null : msg;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }
+
