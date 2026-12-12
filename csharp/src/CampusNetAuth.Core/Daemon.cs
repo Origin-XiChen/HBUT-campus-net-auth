@@ -364,8 +364,6 @@ public static class Daemon
         {
             // 服务态用机器级凭据（SYSTEM 解不开用户 DPAPI）
             var cred = AppInfo.IsServiceMode ? ServiceCredential.Load() : CredentialStore.Load();
-            // 安装时可能因权限不足降级成 DPAPI；跑成 SYSTEM 后升回 LSA（只做一次尝试）
-            if (AppInfo.IsServiceMode) ServiceCredential.TryMigrateToLsa();
             if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
             {
                 Log.Error("尚未配置账号密码，请先运行 setup");

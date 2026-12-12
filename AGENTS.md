@@ -74,8 +74,9 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
   数据目录 `C:\ProgramData\CampusNetAuth`（`CNA_SERVICE=1` 决定），凭据优先 LSA Secret
   （`CampusNetAuthSvc.Cred.v1`），失败降级机器 DPAPI（`svc-cred.bin`）。
   `VER` 回执新增 `mode=user|service`；用户态守护检测到服务在跑会直接退出。
-  **只对开发版开放**：`AppInfo.Version` 含 `-` 时 `/api/service/*` 的 `supported=true`，
-  安装走 `runas` 提权到 `service install`；正式版仍返回"仅在开发版提供"。
+  **开放条件**：开发版（版本含 `-`）直接允许；正式版需用户在「设置 → 开发人员设置」里
+  打开「实验性：开机认证」（`experimental_service`）。安装走 `runas` 拉起**同一个 exe** 的
+  `service install`，不再单独发提权助手 exe（未签名小 exe 提权会被杀软判后门）。
   实机验证用 `csharp/tests/e2e_service.ps1`（管理员，装→验→卸，`-KeepService` 可保留服务做锁屏测试）。
 
 ## 3. 安全红线（不可违反）
@@ -105,8 +106,9 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 12. **服务态的安全边界（V1.3.0 起）**：
     - 47667 端口同机任意进程可连 → **服务态拒绝 `CONFIG`**（否则别人能改 `portal_host`，
       把校园网密码发到他指定的主机）；`SNAP` 里的账号必须脱敏。
-    - 服务凭据优先 LSA；降级成机器 DPAPI 时，那个文件必须单独 `icacls` 收紧到
-      SYSTEM/Administrators（目录对 Users 可读），且服务跑成 SYSTEM 后要尝试升回 LSA。
+    - 服务凭据用**机器级 DPAPI + 文件 ACL**；那个文件必须单独 `icacls` 收紧到
+      SYSTEM/Administrators（目录对 Users 可读）。**禁止再用 LSA 私有数据 API**：
+      `LsaStorePrivateData` 与 mimikatz 同类，会直接触发杀软判毒（实测火绒）。
     - 服务已存在时 `service install` 必须**直接拒绝**——回滚逻辑会删服务与凭据。
     - 卸载应用前必须先 `service uninstall`；Velopack 卸载回调只做尽力清理，
       没管理员权限时只记日志（服务残留会带着机器级密码）。

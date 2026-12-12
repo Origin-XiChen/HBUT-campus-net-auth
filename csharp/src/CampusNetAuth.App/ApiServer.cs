@@ -123,14 +123,15 @@ public sealed class ApiServer : IDisposable
             case "/api/service/status":
             {
                 var snap = ServiceControl.Query();
-                var dev = IsDevBuild;
+                var dev = ServiceAllowed();
                 return JsonResponse(new JsonObject
                 {
                     ["ok"] = true,
                     ["state"] = snap.Installed ? "installed" : "not_installed",
                     // 只对开发版开放：正式版用户不该因为点了按钮就把服务装上
                     ["supported"] = dev,
-                    ["reason"] = dev ? "" : "开机认证仅在开发版提供，正式版等待实机验证",
+                    ["reason"] = dev ? ""
+                        : "开机认证是实验性功能：请到「设置 → 开发人员设置」打开开关",
                     ["running"] = snap.Running,
                     ["pid"] = snap.Pid,
                     ["start_type"] = snap.StartType,
@@ -143,13 +144,14 @@ public sealed class ApiServer : IDisposable
             case "/api/service/install":
             case "/api/service/uninstall":
             case "/api/service/restart":
-                if (!IsDevBuild)
+                if (!ServiceAllowed())
                     return JsonResponse(new JsonObject
                     {
                         ["ok"] = false,
-                        ["message"] = "开机认证仅在开发版提供",
+                        ["message"] = "开机认证是实验性功能：请先到「设置 → 开发人员设置」打开开关",
                     });
-                return JsonResponse(ElevateService(path[(path.LastIndexOf('/') + 1)..]));
+                var (okv, msgv) = Elevation.RunServiceVerb(path[(path.LastIndexOf('/') + 1)..]);
+                return JsonResponse(new JsonObject { ["ok"] = okv, ["message"] = msgv });
             case "/api/logout":
                 return JsonResponse(Logout());
             case "/api/log":
@@ -788,45 +790,12 @@ public sealed class ApiServer : IDisposable
         }
     }
 
-    /// <summary>开发版才允许装服务：正式版保持"界面占位"的语义。</summary>
-    private static bool IsDevBuild => AppInfo.Version.Contains('-');
-
     /// <summary>
-    /// 以管理员身份执行 `service &lt;verb&gt;` 并等它结束。UAC 被拒时如实回报，
-    /// 不给"好像装上了"的假象。
+    /// 是否允许启用服务：开发版直接允许；正式版要求用户显式打开「实验性：开机认证」。
+    /// 默认关，避免普通用户误点。
     /// </summary>
-    private static JsonObject ElevateService(string verb)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo(AppInfo.ExePath)
-            {
-                UseShellExecute = true,
-                Verb = "runas",
-            };
-            psi.ArgumentList.Add("service");
-            psi.ArgumentList.Add(verb);
-            var p = Process.Start(psi);
-            if (p == null) return new JsonObject { ["ok"] = false, ["message"] = "无法启动提权进程" };
-            if (!p.WaitForExit(180_000))
-                return new JsonObject { ["ok"] = false, ["message"] = "提权进程超时（180s），请看服务日志" };
-            return new JsonObject
-            {
-                ["ok"] = p.ExitCode == 0,
-                ["message"] = p.ExitCode == 0
-                    ? "已执行"
-                    : "执行失败（退出码 " + p.ExitCode + "），详情见 service status 或日志",
-            };
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            return new JsonObject { ["ok"] = false, ["message"] = "已取消管理员授权" };
-        }
-        catch (Exception e)
-        {
-            return new JsonObject { ["ok"] = false, ["message"] = "提权失败：" + e.Message };
-        }
-    }
+    private static bool ServiceAllowed() =>
+        AppInfo.Version.Contains('-') || Config.Load().GetBool("experimental_service");
 
     private static MiniHttpResponse JsonResponse(JsonObject obj, int status = 200) =>
         MiniHttp.Text(status, "application/json; charset=utf-8", obj.ToJsonString(Json.Options));

@@ -1040,6 +1040,13 @@ input{font-family:inherit;font-size:inherit}
       </div>
       <div class="setting-row">
         <div>
+          <div class="comp-name">实验性：开机认证</div>
+          <div class="comp-sub">允许安装 Windows 服务，在登录前完成认证（需要管理员授权）</div>
+        </div>
+        <div class="switch" id="swExpService"></div>
+      </div>
+      <div class="setting-row">
+        <div>
           <div class="comp-name">更新通道</div>
           <div class="comp-sub" id="devChannelSub">稳定版只收正式 Release</div>
         </div>
@@ -1771,12 +1778,13 @@ for (const [id, key] of Object.entries(notifyKeys)){
 /* ---------- 开发人员设置 ---------- */
 let devModeOn = false;
 let isDevBuild = false;
+let expService = false;
 let updateChannel = 'stable';
 function applyDevMode(on){
   devModeOn = !!on;
   $('#navDebug').style.display = devModeOn ? 'block' : 'none';
-  // 两种情形不遮：开发版构建、或手动开了调试侧栏
-  const unlocked = devModeOn || isDevBuild;
+  // 解锁：开发版构建、开了调试侧栏、或用户自己开了实验性开关
+  const unlocked = devModeOn || isDevBuild || expService;
   const page = $('#page-svc');
   if (page) page.classList.toggle('locked', !unlocked);
   const lock = $('#svcLock');
@@ -1784,7 +1792,23 @@ function applyDevMode(on){
 }
 function paintChannel(v){
   updateChannel = v === 'dev' ? 'dev' : 'stable';
-  document.querySelectorAll('#segChannel button').forEach(b => {
+  $('#swExpService').onclick = async () => {
+  const el = $('#swExpService');
+  if (!beginSwitch(el)) return;
+  const want = !expService;
+  try {
+    const r = await post('/api/config', {experimental_service: want});
+    if (r && r.ok){
+      endSwitch(el, want);
+      expService = want;
+      applyDevMode(devModeOn);
+      toast(want ? '已启用实验性开机认证（点页签可安装服务）' : '已关闭实验性开机认证');
+      loadSvc();
+    } else { endSwitch(el, !want); toast('保存失败', 3200); }
+  } catch(e){ endSwitch(el, !want); toast('保存失败：' + e, 3200); }
+};
+
+document.querySelectorAll('#segChannel button').forEach(b => {
     b.classList.toggle('on', b.dataset.v === updateChannel);
   });
   $('#devChannelSub').textContent = updateChannel === 'dev'
@@ -1800,6 +1824,7 @@ function openDevSettings(){
   $('#devSvcMode').textContent = (st.service_mode === 'on')
     ? '已启用（由系统服务托管）' : '未启用（登录后由自启启动）';
   $('#swDevMode').classList.toggle('on', devModeOn);
+  $('#swExpService').classList.toggle('on', expService);
   paintChannel(updateChannel);
   $('#devMask').classList.add('show');
 }
@@ -1818,6 +1843,22 @@ $('#swDevMode').onclick = async () => {
       endSwitch(el, want);
       applyDevMode(want);
       toast(want ? '调试侧栏已开启（左侧底部）' : '调试侧栏已关闭');
+    } else { endSwitch(el, !want); toast('保存失败', 3200); }
+  } catch(e){ endSwitch(el, !want); toast('保存失败：' + e, 3200); }
+};
+
+$('#swExpService').onclick = async () => {
+  const el = $('#swExpService');
+  if (!beginSwitch(el)) return;
+  const want = !expService;
+  try {
+    const r = await post('/api/config', {experimental_service: want});
+    if (r && r.ok){
+      endSwitch(el, want);
+      expService = want;
+      applyDevMode(devModeOn);
+      toast(want ? '已启用实验性开机认证（点页签可安装服务）' : '已关闭实验性开机认证');
+      loadSvc();
     } else { endSwitch(el, !want); toast('保存失败', 3200); }
   } catch(e){ endSwitch(el, !want); toast('保存失败：' + e, 3200); }
 };
@@ -2008,6 +2049,7 @@ async function load(){
   catch(e){ $('#stateText').textContent = '服务未响应'; return; }
   lastSt = st;
   isDevBuild = String(st.app_version || '').includes('-');
+  expService = !!(st.cfg && st.cfg.experimental_service);
   applyDevMode(st.cfg && st.cfg.dev_mode);
   paintChannel(st.cfg && st.cfg.update_channel);
 

@@ -32,7 +32,7 @@ public static class ServiceUiTests
         Assert.Equal("not_installed", r["state"]?.GetValue<string>() ?? "", "测试机上不应装有服务");
         Assert.False(r["supported"]?.GetValue<bool>() ?? true, "实机验证前不应对外开启");
         var reason = r["reason"]?.GetValue<string>() ?? "";
-        Assert.Contains("等待实机验证", reason, "应说明为何没有开放");
+        Assert.Contains("实验性", reason, "应说明为何没有开放");
     }
 
     /// <summary>安装/卸载/重启在组件缺失时都必须"如实失败"，不能假装成功。</summary>
@@ -51,8 +51,8 @@ public static class ServiceUiTests
             req.Headers.TryAddWithoutValidation("X-CNA-Token", server.Token);
             var r = JsonNode.Parse(http.Send(req).Content.ReadAsStringAsync().Result) as JsonObject;
             Assert.False(r?["ok"]?.GetValue<bool>() ?? true, path + " 不应报成功");
-            // 自检宿主是稳定版本号，接口应拒绝；开发版会走提权，不在自检里触发
-            Assert.Contains("版",
+            // 自检宿主是稳定版本号且没开实验性开关，接口应拒绝；提权不在自检里触发
+            Assert.Contains("实验性",
                 r?["message"]?.GetValue<string>() ?? "", path + " 应给出可读原因");
         }
     }

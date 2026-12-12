@@ -72,6 +72,8 @@ public static class Config
             // 开发人员设置：调试侧栏与更新通道
             ["dev_mode"] = false,
             ["update_channel"] = "stable",
+            // 实验性：在正式版里也允许启用开机认证（默认关，用户自己开）
+            ["experimental_service"] = false,
             // 服务态：off = 用户态自启；on = 由 CampusNetAuthSvc 托管（账号绑定安装者）
             ["service_mode"] = "off",
             ["service_owner_sid"] = "",
@@ -262,6 +264,11 @@ public static class Config
                           && dv.GetValueKind() is System.Text.Json.JsonValueKind.True
                               or System.Text.Json.JsonValueKind.False
             ? cfg["dev_mode"]!.DeepClone()
+            : false;
+        cfg["experimental_service"] = cfg["experimental_service"] is JsonValue ev
+                                      && ev.GetValueKind() is System.Text.Json.JsonValueKind.True
+                                          or System.Text.Json.JsonValueKind.False
+            ? cfg["experimental_service"]!.DeepClone()
             : false;
         var channel = cfg.GetString("update_channel").Trim().ToLowerInvariant();
         cfg["update_channel"] = channel is "dev" ? "dev" : "stable";
