@@ -1942,15 +1942,18 @@ function showSvc(mode){
 }
 function fillSvc(st){
   const running = !!(st && st.daemon);
+  const byService = !!(st && st.source === 'service');
   const chip = $('#svcChip');
   chip.textContent = svcMode === 'preview' ? '未安装 · 预览'
-    : (running ? '运行中' : '已停止');
+    : (running ? (byService ? '运行中 · 服务托管' : '运行中') : '已停止');
   chip.className = 'comp-state '
     + (svcMode === 'preview' ? 'warn' : (running ? 'ok' : 'warn'));
   $('#svcRun').textContent = svcMode === 'preview' ? '—' : (running ? '运行中' : '已停止');
   $('#svcRun').className = 'stat-value ' + (running ? 'ok' : 'warn');
   $('#svcStartType').textContent = svcMode === 'preview' ? '—' : '自动';
   $('#svcPid').textContent = (st && st.daemon_pid) ? st.daemon_pid : '—';
+  // 最近认证来自服务进程写的 auth_at（服务态下用户态 state 是空的）
+  $('#svcLastAuth').textContent = (st && st.auth_at) ? fmtStamp(st.auth_at) : '—';
   const evts = ((st && st.events) || []).slice(-4).reverse();
   const box = $('#svcEvents');
   if (!evts.length){ box.innerHTML = '<div class="hint">暂无事件</div>'; return; }
@@ -1967,7 +1970,7 @@ $('#btnSvcInstall').onclick = () => {
       + '<span>会安装系统服务、写机器级凭据、改自启</span></div>'
       + '<div><b style="color:#c26a00">权限</b>：需要一次管理员授权（UAC），拒绝则什么都不改。</div>'
       + '<div style="margin-top:8px"><b style="color:#c26a00">凭据</b>：校园网密码会另存为'
-      + '机器级凭据（LSA Secret，仅 SYSTEM 可读）；卸载时一并删除。</div>'
+      + '机器级 DPAPI 凭据（文件仅 SYSTEM/管理员可读）；卸载时一并删除。</div>'
       + '<div style="margin-top:8px"><b style="color:#c26a00">能力变化</b>：服务模式下不再管理系统代理；'
       + '通知会在你解锁后补弹。</div>'
       + '<div style="margin-top:8px"><b style="color:#c26a00">账号范围</b>：服务只认当前 Windows 账号；'

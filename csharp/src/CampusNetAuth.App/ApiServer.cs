@@ -111,7 +111,7 @@ public sealed class ApiServer : IDisposable
                 foreach (var kv in data)
                 {
                     if (kv.Key is "username" or "service" or "proxy_guard" or "notify"
-                        or "dev_mode" or "update_channel"
+                        or "dev_mode" or "update_channel" or "experimental_service"
                         or "interval" or "offline_interval" or "retry_interval"
                         or "max_interval" or "timeout")
                         cfg[kv.Key] = kv.Value?.DeepClone();
@@ -383,7 +383,7 @@ public sealed class ApiServer : IDisposable
         var foreign = new JsonArray();
         foreach (var f in _foreignFiles) foreign.Add(f);
 
-        return new JsonObject
+        var status = new JsonObject
         {
             ["online"] = online,
             ["info"] = info,
@@ -428,6 +428,48 @@ public sealed class ApiServer : IDisposable
             ["service_mode"] = cfg.GetString("service_mode", "off"),
             ["proxy_backup"] = st["proxy_backup"]?.DeepClone(),
         };
+
+        // 服务托管时，事件/统计/最近认证都在服务进程里（数据目录也不同），
+        // 界面不能读用户态那份，否则仪表盘永远是空的。
+        if (cfg.GetString("service_mode") == "on")
+        {
+            var snap = ServiceSnapshot();
+            if (snap != null)
+            {
+                status["daemon"] = true;
+                status["daemon_pid"] = snap["pid"]?.DeepClone();
+                status["daemon_version"] = snap["version"]?.DeepClone();
+                status["events"] = snap["events"]?.DeepClone() ?? new JsonArray();
+                status["stats"] = snap["stats"]?.DeepClone();
+                status["last_error"] = snap["last_error"]?.DeepClone();
+                status["auth_owner"] = snap["auth_owner"]?.DeepClone();
+                status["auth_at"] = snap["auth_at"]?.DeepClone();
+                status["source"] = "service";
+            }
+        }
+        return status;
+    }
+
+    /// <summary>从服务守护拿 SNAP 快照；短超时，服务没起来时不影响界面刷新。</summary>
+    private static JsonObject? ServiceSnapshot()
+    {
+        try
+        {
+            using var client = new TcpClient();
+            if (!client.ConnectAsync("127.0.0.1", AppInfo.SingletonPort).Wait(400)) return null;
+            var stream = client.GetStream();
+            stream.ReadTimeout = 500;
+            stream.WriteTimeout = 500;
+            stream.Write(Encoding.UTF8.GetBytes("SNAP"));
+            var buffer = new byte[16384];
+            var n = stream.Read(buffer, 0, buffer.Length);
+            if (n <= 0) return null;
+            return JsonNode.Parse(Encoding.UTF8.GetString(buffer, 0, n)) as JsonObject;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static JsonObject ProxyJson(ProxyGuard.ProxyState s) => new()
