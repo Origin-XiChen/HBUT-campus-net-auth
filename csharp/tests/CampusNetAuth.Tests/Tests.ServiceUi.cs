@@ -29,7 +29,9 @@ public static class ServiceUiTests
         server.Start();
 
         var r = Get(server, "/api/service/status");
-        Assert.Equal("not_installed", r["state"]?.GetValue<string>() ?? "", "测试机上不应装有服务");
+        // 开发机可能真装了服务（锁屏测试），只校验接口如实反映真实状态
+        Assert.Equal(ServiceControl.IsInstalled() ? "installed" : "not_installed",
+            r["state"]?.GetValue<string>() ?? "", "state 应与真实安装状态一致");
         Assert.False(r["supported"]?.GetValue<bool>() ?? true, "实机验证前不应对外开启");
         var reason = r["reason"]?.GetValue<string>() ?? "";
         Assert.Contains("实验性", reason, "应说明为何没有开放");

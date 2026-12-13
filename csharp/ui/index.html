@@ -708,6 +708,7 @@ input{font-family:inherit;font-size:inherit}
                   <div class="card-sub">由 Windows 服务托管：登录前启动，退出登录不中断</div>
                 </div>
                 <div class="btn-row">
+                  <button class="btn btn-ghost" id="btnSvcStart" style="display:none">启动服务</button>
                   <button class="btn btn-ghost" id="btnSvcRestart">重启服务</button>
                   <button class="btn btn-danger" id="btnSvcUninstall">卸载服务</button>
                 </div>
@@ -1935,6 +1936,8 @@ function showSvc(mode){
   $('#svcPreviewBar').style.display = mode === 'preview' ? 'flex' : 'none';
   // 预览态没有真实服务：重启/卸载按钮禁用，避免点了没反应
   const preview = mode === 'preview';
+  $('#btnSvcStart').style.display = (!preview && !running) ? 'inline-flex' : 'none';
+  $('#btnSvcStart').disabled = preview;
   $('#btnSvcRestart').disabled = preview;
   $('#btnSvcUninstall').disabled = preview;
   $('#btnSvcRestart').title = preview ? '服务组件尚未安装' : '';
@@ -2035,6 +2038,18 @@ $('#btnSvcUninstall').onclick = () => {
 };
 
 $('#btnSvcRestart').onclick = () => runSvcOp('restart', $('#btnSvcRestart'));
+
+$('#btnSvcStart').onclick = async () => {
+  const btn = $('#btnSvcStart');
+  if (btn.disabled) return;
+  busy(true, btn, '启动中…');
+  try {
+    const r = await post('/api/service/start', {});
+    toast((r && r.message) || (r && r.ok ? '服务已启动' : '启动失败'), 4200);
+    await loadSvc();
+  } catch(e){ toast('启动失败：' + e, 3600); }
+  busy(false, btn);
+};
 
 $('#btnProxyOff').onclick = async () => {
   const btn = $('#btnProxyOff');  if (btn.disabled) return;

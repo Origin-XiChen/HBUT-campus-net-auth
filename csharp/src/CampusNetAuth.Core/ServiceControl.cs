@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 
 namespace CampusNetAuth;
@@ -100,31 +101,89 @@ public static class ServiceControl
 
     private static int Pid()
     {
+        var (state, pid) = QueryState();
+        return state == ServiceStateRunning ? pid : 0;
+    }
+
+    private const int ServiceStateRunning = 4;
+    private const uint ScManagerConnect = 0x0001;
+    private const uint ServiceQueryStatus = 0x0004;
+    private const uint ServiceStart = 0x0010;
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true,
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr OpenSCManager(string? machine, string? database, uint access);
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true,
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr OpenService(IntPtr scm, string name, uint access);
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatusEx(IntPtr service, int level, IntPtr buffer,
+        int size, out int needed);
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool StartService(IntPtr service, int argc, string[]? argv);
+
+    [System.Runtime.InteropServices.DllImport("advapi32.dll")]
+    private static extern bool CloseServiceHandle(IntPtr handle);
+
+    /// <summary>查服务状态（与语言无关：不解析本地化输出，只在内存里取结构体）。</summary>
+    private static (int State, int Pid) QueryState()
+    {
+        var scm = OpenSCManager(null, null, ScManagerConnect);
+        if (scm == IntPtr.Zero) return (0, 0);
         try
         {
-            var psi = new ProcessStartInfo("sc.exe")
+            var svc = OpenService(scm, Name, ServiceQueryStatus);
+            if (svc == IntPtr.Zero) return (0, 0);
+            try
             {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            foreach (var a in new[] { "query", Name }) psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi);
-            if (p == null) return 0;
-            var output = p.StandardOutput.ReadToEnd();
-            p.WaitForExit(3000);
-            // 解析 STATE 行里的 PID：与语言无关的只有数字，1 表示未运行（SERVICE_STOPPED）
-            var idx = output.IndexOf("STATE", StringComparison.OrdinalIgnoreCase);
-            if (idx < 0) return 0;
-            var line = output.Substring(idx).Split('\n')[0];
-            var digits = new string(line.Where(char.IsDigit).ToArray());
-            return digits.Length > 0 && int.TryParse(digits, out var pid) ? pid : 0;
+                var buf = System.Runtime.InteropServices.Marshal.AllocHGlobal(64);
+                try
+                {
+                    if (!QueryServiceStatusEx(svc, 0, buf, 64, out _)) return (0, 0);
+                    var state = System.Runtime.InteropServices.Marshal.ReadInt32(buf, 4);
+                    var pid = System.Runtime.InteropServices.Marshal.ReadInt32(buf, 28);
+                    return (state, pid);
+                }
+                finally
+                {
+                    System.Runtime.InteropServices.Marshal.FreeHGlobal(buf);
+                }
+            }
+            finally { CloseServiceHandle(svc); }
         }
-        catch
+        finally { CloseServiceHandle(scm); }
+    }
+
+    /// <summary>用 SCM API 启动，不 spawn sc.exe；1056 = 已在运行，按成功处理。</summary>
+    private static (bool Ok, string Message) StartViaApi()
+    {
+        var scm = OpenSCManager(null, null, ScManagerConnect);
+        if (scm == IntPtr.Zero) return (false, "无法打开服务管理器（错误码 " + Marshal.GetLastWin32Error() + "）");
+        try
         {
-            return 0;
+            var svc = OpenService(scm, Name, ServiceStart | ServiceQueryStatus);
+            if (svc == IntPtr.Zero) return (false, "无法打开服务（错误码 " + Marshal.GetLastWin32Error() + "）");
+            try
+            {
+                if (QueryState().State == ServiceStateRunning) return (true, "服务已在运行");
+                if (!StartService(svc, 0, null))
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    if (err == 1056) return (true, "服务已在运行");
+                    return (false, "启动服务失败（错误码 " + err + "）");
+                }
+            }
+            finally { CloseServiceHandle(svc); }
         }
+        finally { CloseServiceHandle(scm); }
+
+        for (var i = 0; i < 30 && QueryState().State != ServiceStateRunning; i++) Thread.Sleep(150);
+        return QueryState().State == ServiceStateRunning
+            ? (true, "服务已启动")
+            : (false, "服务启动超时（30 秒内未进入运行状态）");
     }
 
     /// <summary>
@@ -272,6 +331,16 @@ public static class ServiceControl
         {
             Log.Warn("应用卸载时清理服务失败: {0}", e.Message);
         }
+    }
+
+    /// <summary>
+    /// 启动已安装的服务。安装时 sdset 已授权交互用户启停，所以**不需要再提权**；
+    /// 用途：应用自更新会把服务进程一起结束，重启后要能自己把服务拉起来。
+    /// </summary>
+    public static (bool Ok, string Message) StartService()
+    {
+        if (!IsInstalled()) return (false, "服务尚未安装");
+        return StartViaApi();
     }
 
     public static (bool Ok, string Message) Restart()

@@ -60,9 +60,19 @@ public static class ServiceModeTests
     public static void ServiceQueryIsSafeWhenAbsent()
     {
         var snap = ServiceControl.Query();
-        Assert.False(snap.Installed, "测试环境不应装有 CampusNetAuthSvc");
-        Assert.False(snap.Running, "未安装就不应报运行中");
+        // 开发机可能真的装了服务（例如正在做锁屏测试）：只断言"查询安全且自洽"，
+        // 不假定一定未安装——否则本地跑就是红，CI 才是绿的，毫无意义。
         Assert.True(string.IsNullOrEmpty(snap.Error), "查询本身不应报错");
+        if (!snap.Installed)
+        {
+            Assert.False(snap.Running, "未安装就不应报运行中");
+            Assert.Equal("", snap.StartType, "未安装不应给出启动类型");
+        }
+        else
+        {
+            Assert.Contains(snap.StartType, "auto|manual|disabled|unknown", "启动类型应是已知值");
+            if (snap.Running) Assert.True(snap.Pid > 0, "运行中应能读到 PID");
+        }
     }
 
     /// <summary>开发人员设置的两个键：非法值要落回安全默认，不能把脏值带进更新链路。</summary>

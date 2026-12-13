@@ -152,6 +152,16 @@ public sealed class ApiServer : IDisposable
                     });
                 return JsonResponse(StartServiceOp(path[(path.LastIndexOf('/') + 1)..]));
 
+            case "/api/service/start":
+                if (!ServiceAllowed())
+                    return JsonResponse(new JsonObject
+                    {
+                        ["ok"] = false,
+                        ["message"] = "开机认证是实验性功能：请先到「设置 → 开发人员设置」打开开关",
+                    });
+                var (startOk, startMsg) = ServiceControl.StartService();
+                return JsonResponse(new JsonObject { ["ok"] = startOk, ["message"] = startMsg });
+
             case "/api/service/op":
                 return JsonResponse(_svcOp?.DeepClone() as JsonObject ?? new JsonObject
                 {
@@ -388,6 +398,8 @@ public sealed class ApiServer : IDisposable
         var proxy = ProxyGuard.GetState();
         var foreign = new JsonArray();
         foreach (var f in _foreignFiles) foreign.Add(f);
+
+        HealServiceIfNeeded(cfg);
 
         var status = new JsonObject
         {
@@ -835,6 +847,40 @@ public sealed class ApiServer : IDisposable
         catch (Exception e)
         {
             return "（暂无日志）" + e.Message;
+        }
+    }
+
+    /// <summary>
+    /// 自愈：应用自更新会连服务进程一起结束（同一个 exe 被替换），重启后服务不会自己回来。
+    /// 这里只在"已装 + 未运行"时尝试启动一次，失败也不打扰用户（dashboard 会显示已停止）。
+    /// </summary>
+    private static int _svcHealDone;
+    private static void HealServiceIfNeeded(JsonObject cfg)
+    {
+        if (Interlocked.Exchange(ref _svcHealDone, 1) == 1) return;
+        try
+        {
+            if (cfg.GetString("service_mode") != "on") return;
+            if (!ServiceControl.IsInstalled() || ServiceControl.IsRunning()) return;
+            var (ok, msg) = ServiceControl.StartService();
+            Log.Info("启动自愈：服务已安装但未运行 → {0}", msg);
+            if (!ok)
+            {
+                EventLog.Record("service", "服务未运行，自动启动失败：" + msg);
+                Notify.Custom(new NotifyRequest
+                {
+                    Kind = NotifyKind.Error,
+                    Topic = NotifyTopics.Maintenance,
+                    Title = "开机认证服务已停止",
+                    Message = "点「开机认证 → 启动服务」可恢复；升级后服务会被一起结束。",
+                    Context = "服务名 CampusNetAuthSvc",
+                    AutoCloseSeconds = 20,
+                });
+            }
+        }
+        catch (Exception e)
+        {
+            Log.Debug("服务自愈失败（忽略）: {0}", e.Message);
         }
     }
 

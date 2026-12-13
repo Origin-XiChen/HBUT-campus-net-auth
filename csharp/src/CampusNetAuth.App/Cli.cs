@@ -548,6 +548,7 @@ internal static class Cli
             "install" => InstallService(),
             "uninstall" => UninstallService(),
             "restart" => RestartService(),
+            "start" => StartService(),
             _ => Usage(),
         };
         if (message.Length > 0) Console.WriteLine(message);
@@ -571,11 +572,11 @@ internal static class Cli
 
     private static (int Code, string Message) RunService()
     {
-        var cfg = Config.Load();
-        Log.SetLevel(cfg.GetString("log_level", "INFO"));
+        Log.SetLevel(Config.Load().GetString("log_level", "INFO"));
         Log.Info("以 Windows 服务身份启动 | 数据目录={0} | 凭据={1}",
             AppInfo.DataDir, ServiceCredential.Kind);
-        return (Daemon.Run(cfg), "");
+        // 必须走 SCM 分派器：直接跑 Daemon.Run 会被 SCM 按 30 秒超时杀掉（1053）
+        return (ServiceHost.Run(), "");
     }
 
     private static (int Code, string Message) ShowServiceStatus()
@@ -614,6 +615,13 @@ internal static class Cli
         return (ok ? 0 : 1, msg);
     }
 
+    private static (int Code, string Message) StartService()
+    {
+        ConsoleHost.Ensure();
+        var (ok, msg) = ServiceControl.StartService();
+        return (ok ? 0 : 1, msg);
+    }
+
     private static (int Code, string Message) RestartService()
     {
         ConsoleHost.Ensure();
@@ -624,7 +632,7 @@ internal static class Cli
     private static (int Code, string Message) Usage()
     {
         ConsoleHost.Ensure();
-        return (2, "用法: service run | status | install | uninstall | restart [--result <file>]");
+        return (2, "用法: service run | status | install | uninstall | restart | start [--result <file>]");
     }
 
     private static string? ValueAfter(string[] args, string name)
