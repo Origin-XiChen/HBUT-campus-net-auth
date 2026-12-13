@@ -162,6 +162,7 @@ public static class Program
         Run("旧版清理安全阀", LegacyCleanupTests.SafetyValve);
         Run("旧版清理路径归属", LegacyCleanupTests.PathUnder);
         Run("守护手动停止标记", DaemonGuardTests.ManualStopMarker);
+        Run("自启命令迁移（--autostart）", AutostartTests.MigrationDetection);
         Run("凭据格式（Python 头/旧裸格式）", CredentialStoreTests.PythonHeaderAndLegacyRaw);
 
         // ---- 覆盖缺口补齐（2026-12-06）：更新 / API / 门户 / pinning / 代理 / 守护握手 ----

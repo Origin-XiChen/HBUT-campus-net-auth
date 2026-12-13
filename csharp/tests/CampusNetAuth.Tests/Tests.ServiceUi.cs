@@ -32,14 +32,27 @@ public static class ServiceUiTests
         // 开发机可能真装了服务（锁屏测试），只校验接口如实反映真实状态
         Assert.Equal(ServiceControl.IsInstalled() ? "installed" : "not_installed",
             r["state"]?.GetValue<string>() ?? "", "state 应与真实安装状态一致");
-        Assert.False(r["supported"]?.GetValue<bool>() ?? true, "实机验证前不应对外开启");
-        var reason = r["reason"]?.GetValue<string>() ?? "";
-        Assert.Contains("实验性", reason, "应说明为何没有开放");
+        if (ServiceControl.IsInstalled())
+        {
+            // 已装服务的机器：即便在正式版也必须继续开放（否则升级后被锁在门外）
+            Assert.True(r["supported"]?.GetValue<bool>() ?? false, "已装服务时不应被开关挡住");
+        }
+        else
+        {
+            Assert.False(r["supported"]?.GetValue<bool>() ?? true, "未装服务时不应开放");
+            Assert.Contains("实验性", r["reason"]?.GetValue<string>() ?? "", "应说明为何没有开放");
+        }
     }
 
     /// <summary>安装/卸载/重启在组件缺失时都必须"如实失败"，不能假装成功。</summary>
     public static void ServiceActionsFailHonestly()
     {
+        if (ServiceControl.IsInstalled())
+        {
+            Console.WriteLine("       [SKIP] 本机已装服务，跳过提权动作断言（CI 无服务，照常跑）");
+            return;
+        }
+
         using var server = new ApiServer(firstDeploy: false, foreignFiles: new List<string>());
         server.Start();
         using var http = Client();

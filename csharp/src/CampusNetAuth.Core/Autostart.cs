@@ -7,6 +7,37 @@ public static class Autostart
 {
     public static string Command() => $"\"{AppInfo.ExePath}\" daemon --autostart";
 
+    /// <summary>
+    /// PR #9 起自启命令多了 --autostart（只有登录自启才做代理清理）。
+    /// 老机器 Run 值仍是 "<exe>" daemon，不迁移的话新逻辑永远不触发。
+    /// 只接管"指向当前安装"的值，别的部署一律不碰。
+    /// </summary>
+    internal static bool NeedsAutostartFlag(string? value, string exePath)
+    {
+        if (string.IsNullOrEmpty(value)) return false;
+        if (value.Contains("--autostart", StringComparison.OrdinalIgnoreCase)) return false;
+        var reference = ExtractReference(value);
+        if (string.IsNullOrEmpty(reference) || !File.Exists(reference)) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(reference), Path.GetFullPath(exePath),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>启动时调用：把旧格式的自启值改写成带 --autostart 的新格式。</summary>
+    public static bool EnsureCommand()
+    {
+        if (!NeedsAutostartFlag(ReadValue(), AppInfo.ExePath)) return false;
+        var ok = Install();
+        Log.Info("自启命令已迁移为带 --autostart 的格式：{0}", ok);
+        return ok;
+    }
+
     public static bool Install()
     {
         try

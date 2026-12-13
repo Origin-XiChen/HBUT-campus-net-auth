@@ -39,6 +39,7 @@ internal static class Program
 
         var command = args.Length > 0 ? args[0].ToLowerInvariant() : "";
         if (command is "" or "ui") return RunUi(args);
+        if (!AppInfo.IsServiceMode) Autostart.EnsureCommand();
         return Cli.Run(args);
     }
 

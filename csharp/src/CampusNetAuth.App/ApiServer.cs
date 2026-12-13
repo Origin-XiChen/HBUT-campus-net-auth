@@ -152,7 +152,15 @@ public sealed class ApiServer : IDisposable
                         ["ok"] = false,
                         ["message"] = "开机认证是实验性功能：请先到「设置 → 开发人员设置」打开开关",
                     });
-                return JsonResponse(StartServiceOp(path[(path.LastIndexOf('/') + 1)..]));
+                // 已装服务时别为了弹一句"已安装"去要一次管理员权限
+                var opVerb = path[(path.LastIndexOf('/') + 1)..];
+                if (opVerb == "install" && ServiceControl.IsInstalled())
+                    return JsonResponse(new JsonObject
+                    {
+                        ["ok"] = false,
+                        ["message"] = "服务已安装。要重装请先「卸载服务」。",
+                    });
+                return JsonResponse(StartServiceOp(opVerb));
 
             case "/api/service/start":
                 if (!ServiceAllowed())

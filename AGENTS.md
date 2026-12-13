@@ -60,7 +60,9 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 
 - **守护不是独立程序**：同一 exe 的 `daemon` 子进程；控制通道是 `127.0.0.1:47667` 上的
   `STOP` / `CHECK` / `VER` 指令（与 0.6.x/0.7.x 互通，两种守护不能同时跑）。
-- **自启** = HKCU `...\CurrentVersion\Run` 值 `CampusNetAuth` = `"<exe>" daemon`。
+- **自启** = HKCU `...\CurrentVersion\Run` 值 `CampusNetAuth` = `"<exe>" daemon --autostart`。
+  `--autostart` 是 PR #9 引入的：只有登录自启才做"残留本机代理"清理；
+  旧值 `"<exe>" daemon` 由 `Autostart.EnsureCommand()` 在启动时迁移，别只改常量。
 - **界面**：WebView2 + 本地 HTTP，`/api/*` 需 `X-CNA-Token` 且 Host 必须回环；
   WebView2 Runtime 缺失时只弹提示（`MainForm.cs:403`），没有第二套界面。
   五个页签：连接与账号 / 开机认证 / 自动化与维护 / 设置 / 状态与日志。
