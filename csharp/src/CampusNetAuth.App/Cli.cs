@@ -79,7 +79,7 @@ internal static class Cli
             case "log": return CmdLog(args);
             case "daemon":
                 Log.ToConsole = true;
-                return Daemon.Run(cfg);
+                return Daemon.Run(cfg, args.Contains("--autostart"));
             case "start":
                 DaemonGuard.ClearManualStop();
                 return Daemon.Start() ? 0 : 1;
@@ -176,7 +176,6 @@ internal static class Cli
             return 1;
         }
         var client = new PortalClient(cfg);
-        ProxyGuard.MaybeClear(cfg, "立即登录前清理系统代理", client);
         var force = args.Contains("--force", StringComparer.OrdinalIgnoreCase);
         if (!force)
         {
@@ -332,7 +331,6 @@ internal static class Cli
             return 1;
         }
         var client = new PortalClient(cfg);
-        ProxyGuard.MaybeClear(cfg, "单次检测前清理系统代理", client);
         var (online, loginPage) = client.CheckAuthentication();
         if (online == true)
         {
