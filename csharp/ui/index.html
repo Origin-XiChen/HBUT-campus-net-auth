@@ -207,6 +207,11 @@ input{font-family:inherit;font-size:inherit}
 /* ---------- 开机认证（实验性）：未安装时只有一颗大按钮 ---------- */
 .btn-lg{height:46px;padding:0 26px;font-size:15px;font-weight:650;
   border-radius:var(--radius-md)}
+.svc-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:12px;padding:72px 0;color:var(--muted);font-size:13px}
+.svc-spinner{width:22px;height:22px;border-radius:50%;
+  border:2px solid currentColor;border-top-color:transparent;animation:svc-spin .8s linear infinite}
+@keyframes svc-spin{to{transform:rotate(360deg)}}
 .svc-empty{display:flex;justify-content:center;align-items:center;
   min-height:calc(100vh - 250px)}
 .svc-empty-card{max-width:470px;text-align:center}
@@ -674,6 +679,10 @@ input{font-family:inherit;font-size:inherit}
         <!-- 未安装：只留一颗大按钮，避免半吊子配置 -->
         <div class="hazard" id="svcHazard">
           <span>实验性功能 · 会安装 Windows 服务 · 需要管理员授权 · 会另存一份机器级校园网密码</span>
+        </div>
+        <div class="svc-loading" id="svcLoading" style="display:none">
+          <div class="svc-spinner"></div>
+          <div>正在读取服务状态…</div>
         </div>
         <div class="svc-empty" id="svcEmpty">
           <div class="svc-empty-card">
@@ -1933,18 +1942,27 @@ function renderMonitor(st){
 
 /* ---------- 开机认证：未安装=一颗大按钮，已安装=仪表盘 ---------- */
 let svcMode = 'unknown';   // unknown | off | on | preview
+let svcLoadedAt = 0;
 async function loadSvc(){
+  // 首次进入、或距上次读取超过 4 秒，先给个中间态，别让用户盯着空白猜
+  if (!svcLoadedAt || Date.now() - svcLoadedAt > 4000) showSvc('loading');
   try {
     const r = await api('/api/service/status');
     const installed = r && (r.installed === true || r.state === 'installed');
+    svcLoadedAt = Date.now();
     showSvc(installed ? 'on' : 'off');
   } catch(e){
     // 接口失败时不轻易判成"未安装"：沿用上次已知状态，避免服务明明在却显示启动按钮
+    svcLoadedAt = Date.now();
     showSvc(lastSt && lastSt.service_mode === 'on' ? 'on' : 'off');
   }
 }
 function showSvc(mode){
   svcMode = mode;
+  const loading = mode === 'loading';
+  const loadEl = $('#svcLoading');
+  if (loadEl) loadEl.style.display = loading ? 'flex' : 'none';
+  if (loading) return;   // 加载中不碰下面的按钮/仪表盘，避免闪一下"未安装"
   $('#svcEmpty').style.display = mode === 'off' ? 'flex' : 'none';
   $('#svcHazard').style.display = mode === 'off' ? 'flex' : 'none';
   $('#svcDash').style.display = mode === 'off' ? 'none' : 'block';
@@ -2718,7 +2736,7 @@ $('#btnSaveAuto').onclick = async () => {
 };
 
 load();
-setInterval(load, 20000);
+setInterval(() => { if (!document.hidden) load(); }, 3000);
 </script>
 </body>
 </html>
