@@ -340,6 +340,12 @@ public static class ServiceControl
     public static (bool Ok, string Message) StartService()
     {
         if (!IsInstalled()) return (false, "服务尚未安装");
+        // 用户态守护占着 47667 时，服务一起来就绑定失败退出 1：先让它让位
+        if (!AppInfo.IsServiceMode && Daemon.IsRunning())
+        {
+            Log.Info("启动服务前先停止用户态守护，释放控制端口");
+            Daemon.Stop(6);
+        }
         return StartViaApi();
     }
 

@@ -85,12 +85,26 @@ public static class DaemonGuard
                 }
                 return (true, "守护已在运行");
             }
+            var cfg = Config.Load();
+
+            // 服务托管优先：用户态守护不能抢 47667，否则服务启动会因端口占用退出
+            if (string.Equals(cfg.GetString("service_mode"), "on", StringComparison.OrdinalIgnoreCase)
+                && ServiceControl.IsInstalled())
+            {
+                var (svcOk, svcMsg) = ServiceControl.StartService();
+                if (svcOk)
+                {
+                    Log.Info("服务托管：{0}", svcMsg);
+                    return (true, "已启动系统服务");
+                }
+                Log.Warn("服务启动失败（{0}），退回用户态守护", svcMsg);
+            }
+
             if (Daemon.IsRunning()) return (true, "守护已在运行");
 
             if (ManuallyStoppedThisBoot())
                 return (true, "本次开机内已手动停止守护，跳过自动启动");
 
-            var cfg = Config.Load();
             var configured = CredentialStore.Exists && cfg.GetString("username").Length > 0;
             if (!Autostart.Status() && !configured)
                 return (true, "未启用自启且未配置账号，跳过自动启动");
