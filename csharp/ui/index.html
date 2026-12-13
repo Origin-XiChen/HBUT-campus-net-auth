@@ -2093,6 +2093,15 @@ async function load(){
   try { st = await api('/api/status'); }
   catch(e){ $('#stateText').textContent = '服务未响应'; return; }
   lastSt = st;
+
+  // 服务可能在页面停留期间被拉起/停止（例如更新后自愈、后台启动）：
+  // 停在"开机认证"页时按真实状态纠正，别让页面继续显示"未安装"
+  try {
+    const onSvcPage = document.querySelector('.nav-item.active')?.dataset.page === 'svc';
+    const wantOn = st.service_mode === 'on';
+    if (onSvcPage && ((wantOn && svcMode === 'off') || (!wantOn && svcMode === 'on'))) loadSvc();
+  } catch(e){}
+
   isDevBuild = String(st.app_version || '').includes('-');
   expService = !!(st.cfg && st.cfg.experimental_service);
   applyDevMode(st.cfg && st.cfg.dev_mode);

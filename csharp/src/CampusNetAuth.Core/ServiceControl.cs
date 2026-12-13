@@ -63,7 +63,13 @@ public static class ServiceControl
             try
             {
                 if (File.Exists(exe))
-                    version = FileVersionInfo.GetVersionInfo(exe).FileVersion;
+                {
+                    // 显示产品版本（含 -dev 后缀），FileVersion 只有 1.3.0.0 看不出是哪个构建
+                    var vi = FileVersionInfo.GetVersionInfo(exe);
+                    var v = vi.ProductVersion ?? vi.FileVersion ?? "";
+                    var plus = v.IndexOf('+');
+                    version = plus > 0 ? v[..plus] : v;
+                }
             }
             catch { }
 

@@ -41,6 +41,13 @@ public static class DaemonLoopTests
     {
         AppInfo.SingletonPort = FakePortal.FreePort();
         var portalPort = FakePortal.FreePort();
+        // 本机若真装了服务并正在跑，47667 归服务所有，无法在这里模拟"用户态守护"。
+        // CI 上没有服务，用例照常执行；本地跑请先 service stop。
+        if (ServiceControl.IsInstalled() && ServiceControl.IsRunning())
+        {
+            Console.WriteLine("       [SKIP] 本机系统服务正在运行，跳过守护级用例（CI 无服务，照常跑）");
+            return;
+        }
         ResetArtifacts();
         Assert.True(CredentialStore.Save("selftest-password"), "应能写入测试凭据");
 
@@ -116,6 +123,13 @@ public static class DaemonLoopTests
     {
         AppInfo.SingletonPort = FakePortal.FreePort();
         var portalPort = FakePortal.FreePort();
+        // 本机若真装了服务并正在跑，47667 归服务所有，无法在这里模拟"用户态守护"。
+        // CI 上没有服务，用例照常执行；本地跑请先 service stop。
+        if (ServiceControl.IsInstalled() && ServiceControl.IsRunning())
+        {
+            Console.WriteLine("       [SKIP] 本机系统服务正在运行，跳过守护级用例（CI 无服务，照常跑）");
+            return;
+        }
         ResetArtifacts();
         Assert.True(CredentialStore.Save("selftest-password"), "应能写入测试凭据");
 
