@@ -439,24 +439,37 @@ public sealed class MainForm : Form
 
     private void OnWindowAction(string action)
     {
-        if (_closing || IsDisposed) return;
-        BeginInvoke((Action)(() =>
+        if (IsDisposed) return;
+        try
         {
-            switch (action)
+            if (!IsHandleCreated || InvokeRequired && !IsHandleCreated)
             {
-                case "minimize":
-                    // 走系统命令：最小化动画跟随"动画窗口"设置
-                    SendMessageW(Handle, WmSysCommand, (IntPtr)ScMinimize, IntPtr.Zero);
-                    break;
-                case "maximize":
-                    // 走系统命令：最大化/还原动画与原生窗口一致
-                    ToggleMaximize();
-                    break;
-                case "close":
-                    Close();
-                    break;
+                Close();
+                return;
             }
-        }));
+            BeginInvoke((Action)(() =>
+            {
+                switch (action)
+                {
+                    case "minimize":
+                        // 走系统命令：最小化动画跟随"动画窗口"设置
+                        SendMessageW(Handle, WmSysCommand, (IntPtr)ScMinimize, IntPtr.Zero);
+                        break;
+                    case "maximize":
+                        // 走系统命令：最大化/还原动画与原生窗口一致
+                        ToggleMaximize();
+                        break;
+                    case "close":
+                        Close();
+                        break;
+                }
+            }));
+        }
+        catch
+        {
+            // 消息泵异常/窗口已销毁时别再吞掉关闭请求
+            if (action == "close") Close();
+        }
     }
 
     private void RestoreWindow()

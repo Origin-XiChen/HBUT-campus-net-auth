@@ -127,6 +127,8 @@ public sealed class ApiServer : IDisposable
                 return JsonResponse(new JsonObject
                 {
                     ["ok"] = true,
+                    // 界面判定以这个字段为准（state 保留给旧前端）
+                    ["installed"] = snap.Installed,
                     ["state"] = snap.Installed ? "installed" : "not_installed",
                     // 只对开发版开放：正式版用户不该因为点了按钮就把服务装上
                     ["supported"] = dev,
@@ -860,7 +862,6 @@ public sealed class ApiServer : IDisposable
         if (Interlocked.Exchange(ref _svcHealDone, 1) == 1) return;
         try
         {
-            if (cfg.GetString("service_mode") != "on") return;
             if (!ServiceControl.IsInstalled() || ServiceControl.IsRunning()) return;
             var (ok, msg) = ServiceControl.StartService();
             Log.Info("启动自愈：服务已安装但未运行 → {0}", msg);

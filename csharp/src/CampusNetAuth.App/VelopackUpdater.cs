@@ -343,7 +343,9 @@ internal static class VelopackUpdater
                 SetProgress(100, total, total, speed, "校验安装");
                 // 服务正锁着 current\ 下的 exe/dll：不停掉它，Velopack 替换文件会失败，
                 // 表现就是更新器弹窗报错、版本没变、下次又提示更新。
-                if (Config.Load().GetString("service_mode") == "on" && ServiceControl.IsInstalled())
+                // 判据用"服务真的在跑"，不能只看 config 的 service_mode：
+                // 两者可能不同步（比如服务还装着但标记被写成 off），那样更新又会被锁住
+                if (ServiceControl.IsInstalled() && ServiceControl.IsRunning())
                 {
                     var (stopped, stopMsg) = ServiceControl.StopService(25);
                     Log.Info("更新前停止服务：{0}", stopMsg);

@@ -357,6 +357,14 @@ public static class ServiceControl
     public static (bool Ok, string Message) StartService()
     {
         if (!IsInstalled()) return (false, "服务尚未安装");
+        // 服务装着就等于托管：把标记校正回来，避免"已安装但 service_mode=off"这种不一致，
+        // 它会让更新流程误判"没有服务"而不去停服务，最后又被文件锁挡住
+        var cfg = Config.Sanitize(Config.Load());
+        if (cfg.GetString("service_mode") != "on")
+        {
+            cfg["service_mode"] = "on";
+            Config.Save(cfg);
+        }
         // 用户态守护占着 47667 时，服务一起来就绑定失败退出 1：先让它让位
         if (!AppInfo.IsServiceMode && Daemon.IsRunning())
         {
