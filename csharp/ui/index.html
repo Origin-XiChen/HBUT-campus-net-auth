@@ -207,6 +207,8 @@ input{font-family:inherit;font-size:inherit}
 /* ---------- 开机认证（实验性）：未安装时只有一颗大按钮 ---------- */
 .btn-lg{height:46px;padding:0 26px;font-size:15px;font-weight:650;
   border-radius:var(--radius-md)}
+.svc-stage{transition:opacity .16s ease, transform .16s ease}
+.svc-stage.is-fading{opacity:0;transform:translateY(4px)}
 .svc-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;
   gap:12px;padding:72px 0;color:var(--muted);font-size:13px}
 .svc-spinner{width:22px;height:22px;border-radius:50%;
@@ -680,6 +682,7 @@ input{font-family:inherit;font-size:inherit}
         <div class="hazard" id="svcHazard">
           <span>实验性功能 · 会安装 Windows 服务 · 需要管理员授权 · 会另存一份机器级校园网密码</span>
         </div>
+        <div id="svcStage" class="svc-stage">
         <div class="svc-loading" id="svcLoading" style="display:none">
           <div class="svc-spinner"></div>
           <div>正在读取服务状态…</div>
@@ -757,6 +760,8 @@ input{font-family:inherit;font-size:inherit}
             <div class="svc-lock-badge">即将开放</div>
           </div>
         </div>
+        </div><!-- /svcStage -->
+
       </section>
 
       <!-- 自动化 -->
@@ -1958,25 +1963,49 @@ async function loadSvc(){
   }
 }
 function showSvc(mode){
-  svcMode = mode;
-  const loading = mode === 'loading';
-  const loadEl = $('#svcLoading');
-  if (loadEl) loadEl.style.display = loading ? 'flex' : 'none';
-  if (loading) return;   // 加载中不碰下面的按钮/仪表盘，避免闪一下"未安装"
-  $('#svcEmpty').style.display = mode === 'off' ? 'flex' : 'none';
-  $('#svcHazard').style.display = mode === 'off' ? 'flex' : 'none';
-  $('#svcDash').style.display = mode === 'off' ? 'none' : 'block';
-  $('#svcPreviewBar').style.display = mode === 'preview' ? 'flex' : 'none';
-  // 预览态没有真实服务：重启/卸载按钮禁用，避免点了没反应
-  const preview = mode === 'preview';
-  $('#btnSvcStart').style.display = (!preview && !running) ? 'inline-flex' : 'none';
-  $('#btnSvcStart').disabled = preview;
-  $('#btnSvcRestart').disabled = preview;
-  $('#btnSvcUninstall').disabled = preview;
-  $('#btnSvcRestart').title = preview ? '服务组件尚未安装' : '';
-  $('#btnSvcUninstall').title = preview ? '服务组件尚未安装' : '';
-  if (mode !== 'off') fillSvc(lastSt);
+  const stage = $('#svcStage');
+
+  const render = () => {
+    svcMode = mode;
+    const loading = mode === 'loading';
+    const loadEl = $('#svcLoading');
+    if (loadEl) loadEl.style.display = loading ? 'flex' : 'none';
+
+    if (loading){
+      // 清掉上一次的值：否则"最近认证 / PID / 事件"会以旧值残留，看着像已经连上了
+      if ($('#svcPid')) $('#svcPid').textContent = '—';
+      if ($('#svcLastAuth')) $('#svcLastAuth').textContent = '—';
+      if ($('#svcRun')) { $('#svcRun').textContent = '读取中'; $('#svcRun').className = 'stat-value'; }
+      if ($('#svcEvents')) $('#svcEvents').innerHTML = '<div class="hint">正在读取…</div>';
+      if ($('#svcChip')){ $('#svcChip').textContent = '读取中'; $('#svcChip').className = 'comp-state warn'; }
+      if (stage) stage.classList.remove('is-fading');
+      return;
+    }
+
+    $('#svcEmpty').style.display = mode === 'off' ? 'flex' : 'none';
+    $('#svcHazard').style.display = mode === 'off' ? 'flex' : 'none';
+    $('#svcDash').style.display = mode === 'off' ? 'none' : 'block';
+    $('#svcPreviewBar').style.display = mode === 'preview' ? 'flex' : 'none';
+
+    // 预览态没有真实服务：重启/卸载按钮禁用，避免点了没反应
+    const preview = mode === 'preview';
+    const running = !!(lastSt && lastSt.daemon);
+    $('#btnSvcStart').style.display = (!preview && !running) ? 'inline-flex' : 'none';
+    $('#btnSvcStart').disabled = preview;
+    $('#btnSvcRestart').disabled = preview;
+    $('#btnSvcUninstall').disabled = preview;
+    $('#btnSvcRestart').title = preview ? '服务组件尚未安装' : '';
+    $('#btnSvcUninstall').title = preview ? '服务组件尚未安装' : '';
+    if (mode !== 'off') fillSvc(lastSt);
+    if (stage) stage.classList.remove('is-fading');
+  };
+
+  if (stage) stage.classList.add('is-fading');
+  // 先淡出 120ms 再换内容，避免"旧值→新值"闪一下；连续调用只认最后一次
+  const token = (showSvc._token = (showSvc._token || 0) + 1);
+  setTimeout(() => { if (token === showSvc._token) render(); }, 120);
 }
+
 function fillSvc(st){
   const running = !!(st && st.daemon);
   const byService = !!(st && st.source === 'service');

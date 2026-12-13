@@ -928,7 +928,10 @@ public sealed class ApiServer : IDisposable
     /// 默认关，避免普通用户误点。
     /// </summary>
     private static bool ServiceAllowed() =>
-        AppInfo.Version.Contains('-') || Config.Load().GetBool("experimental_service");
+        AppInfo.Version.Contains('-')
+        || Config.Load().GetBool("experimental_service")
+        // 已经装过服务的机器：升级到正式版后不能反被"实验性开关"锁在门外
+        || ServiceControl.IsInstalled();
 
     private static MiniHttpResponse JsonResponse(JsonObject obj, int status = 200) =>
         MiniHttp.Text(status, "application/json; charset=utf-8", obj.ToJsonString(Json.Options));
