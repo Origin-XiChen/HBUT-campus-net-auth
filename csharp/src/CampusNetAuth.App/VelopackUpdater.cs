@@ -235,11 +235,52 @@ internal static class VelopackUpdater
         var deltas = update.DeltasToTarget;
         if (deltas is { Length: > 0 })
         {
-            long sum = 0;
-            foreach (var d in deltas) sum += d.Size;
-            if (sum > 0) return (sum, "下载中（增量）", true);
+            // Velopack 只有在"基线就是本机这版 + 本地有基线完整包"时才真能用增量；
+            // 否则它会静默回退完整包，进度条按增量算就会显示成 100% 却还在下。
+            var baseVer = update.BaseRelease?.Version?.ToString();
+            var baseOk = baseVer == null
+                         || string.Equals(baseVer, AppInfo.Version, StringComparison.OrdinalIgnoreCase);
+            var basePkgOk = baseVer == null
+                            || File.Exists(Path.Combine(PackagesDir,
+                                $"CampusNetAuth-{baseVer}-full.nupkg"));
+            if (baseOk && basePkgOk)
+            {
+                long sum = 0;
+                foreach (var d in deltas) sum += d.Size;
+                if (sum > 0) return (sum, "下载中（增量）", true);
+            }
+            Log.Info("增量不可用（基线 {0} 与本机 {1} 不匹配或缺少本地完整包），按完整包下载",
+                baseVer ?? "?", AppInfo.Version);
         }
-        return (update.TargetFullRelease.Size, "下载中", false);
+        return (update.TargetFullRelease.Size, "下载中（完整包）", false);
+    }
+
+    /// <summary>Velopack 的下载缓存目录（安装根目录下的 packages）。</summary>
+    private static string PackagesDir
+    {
+        get
+        {
+            var root = Path.GetDirectoryName(AppInfo.BaseDir) ?? AppInfo.BaseDir;
+            return Path.Combine(root, "packages");
+        }
+    }
+
+    /// <summary>当前版本目标包在磁盘上的最大分片（Velopack 下载时会写 *partial*）。</summary>
+    private static long LargestPartial(string version)
+    {
+        try
+        {
+            var dir = new DirectoryInfo(PackagesDir);
+            if (!dir.Exists) return 0;
+            long max = 0;
+            foreach (var f in dir.GetFiles($"*{version}*.partial*"))
+                max = Math.Max(max, f.Length);
+            return max;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     /// <summary>下载并应用更新（会重启应用；调用方应在后台任务里跑）。</summary>
@@ -259,6 +300,8 @@ internal static class VelopackUpdater
                 var update = mgr.CheckForUpdatesAsync().GetAwaiter().GetResult();
                 if (update == null) return "已是最新版本";
                 var (total, phase, delta) = ExpectedDownload(update);
+                var fullSize = update.TargetFullRelease.Size;
+                var switched = false;
                 Log.Info("更新下载线路：{0}", mirror?.Name ?? "GitHub 直连");
                 var clock = Stopwatch.StartNew();
                 long lastBytes = 0;
@@ -268,14 +311,30 @@ internal static class VelopackUpdater
                 mgr.DownloadUpdates(update, pct =>
                 {
                     var ms = clock.Elapsed.TotalMilliseconds;
-                    var bytes = total > 0 ? total * Math.Clamp(pct, 0, 100) / 100 : 0;
+                    // 真回退了完整包：增量口径立刻作废，否则进度会"提前 100% 但还在下"
+                    var onDisk = LargestPartial(update.TargetFullRelease.Version.ToString());
+                    if (delta && onDisk > total + 512 * 1024)
+                    {
+                        delta = false;
+                        switched = true;
+                        total = fullSize;
+                        phase = "下载中（已回退完整包）";
+                        Log.Warn("增量不可用，Velopack 已回退完整包：{0:N1} MB / {1:N1} MB",
+                            onDisk / 1048576.0, fullSize / 1048576.0);
+                    }
+                    var bytes = onDisk > 0
+                        ? onDisk
+                        : (total > 0 ? total * Math.Clamp(pct, 0, 100) / 100 : 0);
+                    var shown = total > 0
+                        ? (int)Math.Clamp(bytes * 100 / total, 0, 99)
+                        : (int)Math.Clamp(pct, 0, 100);
                     if (ms - lastMs >= 250)
                     {
                         var inst = (bytes - lastBytes) * 1000.0 / Math.Max(1, ms - lastMs);
-                        speed = speed <= 0 ? inst : speed * 0.7 + inst * 0.3;
+                        if (!switched || inst >= 0) speed = speed <= 0 ? inst : speed * 0.7 + inst * 0.3;
                         lastBytes = bytes;
                         lastMs = ms;
-                        SetProgress(pct, total, bytes, speed, phase);
+                        SetProgress(shown, total, bytes, speed, phase);
                     }
                 });
                 if (delta)
