@@ -109,6 +109,23 @@ public static class ServiceControl
     private const uint ScManagerConnect = 0x0001;
     private const uint ServiceQueryStatus = 0x0004;
     private const uint ServiceStart = 0x0010;
+    private const uint ServiceStop = 0x0020;
+    private const int ControlStop = 1;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ServiceStatus
+    {
+        public int Type;
+        public int State;
+        public int AcceptedControls;
+        public int Win32ExitCode;
+        public int ServiceSpecificExitCode;
+        public int CheckPoint;
+        public int WaitHint;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ControlService(IntPtr service, int control, ref ServiceStatus status);
 
     [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true,
         CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
@@ -347,6 +364,45 @@ public static class ServiceControl
             Daemon.Stop(6);
         }
         return StartViaApi();
+    }
+
+    /// <summary>
+    /// 停止服务。安装时 sdset 已授权交互用户 STOP，所以**不需要提权**。
+    /// 更新前必须停：服务正锁着 current\ 下的 exe 与 dll，Velopack 无法替换文件
+    /// （表现就是更新器弹窗报错、版本不变、下次又提示更新）。
+    /// </summary>
+    public static (bool Ok, string Message) StopService(int waitSeconds = 25)
+    {
+        if (!IsInstalled()) return (true, "服务未安装");
+        if (QueryState().State != ServiceStateRunning) return (true, "服务未在运行");
+
+        var scm = OpenSCManager(null, null, ScManagerConnect);
+        if (scm == IntPtr.Zero) return (false, "无法打开服务管理器（错误码 " + Marshal.GetLastWin32Error() + "）");
+        try
+        {
+            var svc = OpenService(scm, Name, ServiceStop | ServiceQueryStatus);
+            if (svc == IntPtr.Zero) return (false, "无法打开服务（错误码 " + Marshal.GetLastWin32Error() + "）");
+            try
+            {
+                var status = new ServiceStatus { Type = 0x10 };
+                if (!ControlService(svc, ControlStop, ref status))
+                {
+                    var err = Marshal.GetLastWin32Error();
+                    if (err == 1062) return (true, "服务未在运行");
+                    return (false, "停止服务失败（错误码 " + err + "）");
+                }
+            }
+            finally { CloseServiceHandle(svc); }
+        }
+        finally { CloseServiceHandle(scm); }
+
+        var deadline = Environment.TickCount64 + waitSeconds * 1000L;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (QueryState().State != ServiceStateRunning) return (true, "服务已停止");
+            Thread.Sleep(200);
+        }
+        return (false, "服务停止超时（" + waitSeconds + " 秒）");
     }
 
     public static (bool Ok, string Message) Restart()

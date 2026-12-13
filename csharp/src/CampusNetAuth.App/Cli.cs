@@ -549,6 +549,7 @@ internal static class Cli
             "uninstall" => UninstallService(),
             "restart" => RestartService(),
             "start" => StartService(),
+            "stop" => StopService(),
             _ => Usage(),
         };
         if (message.Length > 0) Console.WriteLine(message);
@@ -615,6 +616,13 @@ internal static class Cli
         return (ok ? 0 : 1, msg);
     }
 
+    private static (int Code, string Message) StopService()
+    {
+        ConsoleHost.Ensure();
+        var (ok, msg) = ServiceControl.StopService();
+        return (ok ? 0 : 1, msg);
+    }
+
     private static (int Code, string Message) StartService()
     {
         ConsoleHost.Ensure();
@@ -632,7 +640,7 @@ internal static class Cli
     private static (int Code, string Message) Usage()
     {
         ConsoleHost.Ensure();
-        return (2, "用法: service run | status | install | uninstall | restart | start [--result <file>]");
+        return (2, "用法: service run | status | install | uninstall | restart | start | stop [--result <file>]");
     }
 
     private static string? ValueAfter(string[] args, string name)

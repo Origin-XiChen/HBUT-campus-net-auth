@@ -341,13 +341,28 @@ internal static class VelopackUpdater
                     Log.Info("本次更新使用增量包，预计下载 {0:N1} MB（完整包 {1:N1} MB）",
                         total / 1048576.0, update.TargetFullRelease.Size / 1048576.0);
                 SetProgress(100, total, total, speed, "校验安装");
+                // 服务正锁着 current\ 下的 exe/dll：不停掉它，Velopack 替换文件会失败，
+                // 表现就是更新器弹窗报错、版本没变、下次又提示更新。
+                if (Config.Load().GetString("service_mode") == "on" && ServiceControl.IsInstalled())
+                {
+                    var (stopped, stopMsg) = ServiceControl.StopService(25);
+                    Log.Info("更新前停止服务：{0}", stopMsg);
+                    if (!stopped)
+                    {
+                        SetProgress(0, 0, 0, 0, "失败");
+                        return "更新失败：请先在「开机认证」页停止服务再重试（" + stopMsg + "）";
+                    }
+                }
                 Log.Info("更新包已下载，准备重启应用：v{0}", update.TargetFullRelease.Version);
                 SetProgress(100, total, total, speed, "正在重启");
                 // ApplyUpdatesAndRestart 默认不带 --silent，Update.exe 会弹原生进度窗口；
                 // 这里显式静默，应用仍需自行退出，更新器会在进程退出后接管。
                 mgr.WaitExitThenApplyUpdates(update.TargetFullRelease, silent: true, restart: true,
                     restartArgs: Array.Empty<string>());
-                Environment.Exit(0);
+                // WebView2 的消息泵可能让 Environment.Exit 挂住；更新器只等 60 秒，
+                // 挂住就会弹"正在安装更新/确定"。直接自杀，进程一定退出。
+                try { Process.GetCurrentProcess().Kill(); }
+                catch { Environment.Exit(0); }
                 return "更新已下载，正在重启应用";
             }
             catch (Exception e)
