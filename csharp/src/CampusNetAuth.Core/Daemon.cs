@@ -621,8 +621,11 @@ public static class Daemon
                             extra = $" | IP={info.GetString("userIp", "?")} 服务={info.GetString("service", "?")}" +
                                     $" 套餐={info.GetString("userGroup", "?")}";
                         }
-                        Log.Info("登录成功{0}", extra);
-                        EventLog.Record("login_ok", "认证成功" + extra);
+                        // 两种身份必须一眼分开：登录前（服务）与登录后（用户），
+                        // 否则无法判断"开机/锁屏阶段到底有没有认证成功"
+                        var phase = AppInfo.IsServiceMode ? "开机认证·登录前" : "登录后";
+                        Log.Info("登录成功（{0}）{1}", phase, extra);
+                        EventLog.Record("login_ok", "认证成功（" + phase + "）" + extra);
 
                         if (Wait(listener, verifyIv) == "STOP") return 0;
                         var (online3, _) = client.CheckOnline();
@@ -647,8 +650,10 @@ public static class Daemon
                         {
                             Kind = NotifyKind.Success,
                             Topic = NotifyTopics.AuthOk,
-                            Title = "网络已连接",
-                            Message = "校园网认证成功",
+                            Title = AppInfo.IsServiceMode ? "开机认证成功" : "网络已连接",
+                            Message = AppInfo.IsServiceMode
+                                ? "锁屏阶段已完成校园网认证，登录后无需再等"
+                                : "校园网认证成功",
                             Context = Diagnostic(cfg),
                             AutoCloseSeconds = 6,
                         });

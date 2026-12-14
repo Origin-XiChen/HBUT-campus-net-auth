@@ -1933,7 +1933,9 @@ function renderMonitor(st){
 
   const evts = (st && st.events) || [];
   const okEvt = evts.filter(e => e && e.type === 'login_ok').pop();
-  $('#monLast').textContent = okEvt && okEvt.t ? fmtStamp(okEvt.t) : '—';
+  $('#monLast').textContent = okEvt && okEvt.t
+    ? fmtStamp(okEvt.t) + (st && st.auth_owner === 'service' ? ' · 开机认证' : '')
+    : '—';
 
   const running = !!(st && st.daemon);
   const dm = $('#monDaemon');
@@ -2018,7 +2020,9 @@ function fillSvc(st){
   $('#svcStartType').textContent = svcMode === 'preview' ? '—' : '自动';
   $('#svcPid').textContent = (st && st.daemon_pid) ? st.daemon_pid : '—';
   // 最近认证来自服务进程写的 auth_at（服务态下用户态 state 是空的）
-  $('#svcLastAuth').textContent = (st && st.auth_at) ? fmtStamp(st.auth_at) : '—';
+  $('#svcLastAuth').textContent = (st && st.auth_at)
+    ? fmtStamp(st.auth_at) + (st.auth_owner === 'service' ? ' · 开机认证' : ' · 登录后')
+    : '—';
   const evts = ((st && st.events) || []).slice(-4).reverse();
   const box = $('#svcEvents');
   if (!evts.length){ box.innerHTML = '<div class="hint">暂无事件</div>'; return; }
