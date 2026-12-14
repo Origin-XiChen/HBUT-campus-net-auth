@@ -138,4 +138,21 @@ public static class NotifySettingsTests
 
         CleanConfig();
     }
+
+    /// <summary>认证成功拆成两类：父开关关闭则两类都静音；关子项只影响自己。</summary>
+    public static void AuthOkParentAndChildren()
+    {
+        WriteConfig(new JsonObject { ["enabled"] = true, ["auth_ok"] = false });
+        Assert.False(Notify.Allows(NotifyTopics.AuthOkService), "父开关关闭，开机服务认证应静音");
+        Assert.False(Notify.Allows(NotifyTopics.AuthOkUser), "父开关关闭，登录后认证应静音");
+
+        WriteConfig(new JsonObject
+        {
+            ["enabled"] = true, ["auth_ok"] = true,
+            ["auth_ok_service"] = false, ["auth_ok_user"] = true,
+        });
+        Assert.False(Notify.Allows(NotifyTopics.AuthOkService), "关掉开机服务认证后应静音");
+        Assert.True(Notify.Allows(NotifyTopics.AuthOkUser), "登录后认证不受影响");
+        CleanConfig();
+    }
 }

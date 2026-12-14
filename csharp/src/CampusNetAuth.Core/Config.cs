@@ -16,7 +16,7 @@ public static class Config
     /// <summary>通知主题键（与 NotifyTopics 对应，新增主题要两处一起加）。</summary>
     private static readonly string[] NotifyKeys =
     {
-        "auth_ok", "auth_error", "update", "maintenance",
+        "auth_ok", "auth_ok_service", "auth_ok_user", "auth_error", "update", "maintenance",
     };
 
     public static JsonObject Defaults()
@@ -81,6 +81,8 @@ public static class Config
             {
                 ["enabled"] = true,
                 ["auth_ok"] = true,
+                ["auth_ok_service"] = true,   // 开机服务（锁屏阶段）认证成功
+                ["auth_ok_user"] = true,      // 登录后自启动认证成功
                 ["auth_error"] = true,
                 ["update"] = true,
                 ["maintenance"] = true,

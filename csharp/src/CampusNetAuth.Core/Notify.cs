@@ -25,7 +25,12 @@ public static class NotifyTopics
 {
     /// <summary>主动「通知测试」：永远不受开关限制，否则关掉开关就没法验证通道。</summary>
     public const string Test = "test";
+    /// <summary>认证成功的总开关（父）。</summary>
     public const string AuthOk = "auth_ok";
+    /// <summary>开机服务在锁屏阶段认证成功。</summary>
+    public const string AuthOkService = "auth_ok_service";
+    /// <summary>登录后由自启动守护认证成功。</summary>
+    public const string AuthOkUser = "auth_ok_user";
     public const string AuthError = "auth_error";
     public const string Update = "update";
     public const string Maintenance = "maintenance";
@@ -78,6 +83,9 @@ public static class Notify
         {
             if (Config.Load()["notify"] is not JsonObject notify) return true;
             if (!notify.GetBool("enabled", true)) return false;
+            // 认证成功拆成两类：父开关关掉则两类都不弹
+            var isAuthOk = topic is NotifyTopics.AuthOkService or NotifyTopics.AuthOkUser;
+            if (isAuthOk && !notify.GetBool(NotifyTopics.AuthOk, true)) return false;
             return notify.GetBool(topic, true);
         }
         catch

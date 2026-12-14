@@ -649,7 +649,9 @@ public static class Daemon
                         Notify.Custom(new NotifyRequest
                         {
                             Kind = NotifyKind.Success,
-                            Topic = NotifyTopics.AuthOk,
+                            Topic = AppInfo.IsServiceMode
+                                ? NotifyTopics.AuthOkService
+                                : NotifyTopics.AuthOkUser,
                             Title = AppInfo.IsServiceMode ? "开机认证成功" : "网络已连接",
                             Message = AppInfo.IsServiceMode
                                 ? "锁屏阶段已完成校园网认证，登录后无需再等"

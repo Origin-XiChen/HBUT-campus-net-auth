@@ -909,9 +909,23 @@ input{font-family:inherit;font-size:inherit}
               <div class="notify-item">
                 <div class="comp-info">
                   <div class="comp-name">认证成功</div>
-                  <div class="comp-sub">连上网时的「网络已连接」</div>
+                  <div class="comp-sub">总开关：下面两类认证成功提示</div>
                 </div>
                 <div class="switch" id="swNotifyAuthOk"></div>
+              </div>
+              <div class="notify-item">
+                <div class="comp-info">
+                  <div class="comp-name">开机服务认证</div>
+                  <div class="comp-sub">锁屏阶段由服务完成，「开机认证成功」</div>
+                </div>
+                <div class="switch" id="swNotifyAuthOkService"></div>
+              </div>
+              <div class="notify-item">
+                <div class="comp-info">
+                  <div class="comp-name">登录后认证</div>
+                  <div class="comp-sub">登录后由自启动守护完成，「网络已连接」</div>
+                </div>
+                <div class="switch" id="swNotifyAuthOkUser"></div>
               </div>
               <div class="notify-item">
                 <div class="comp-info">
@@ -1756,11 +1770,13 @@ $('#swProxyGuard').onclick = async () => {
   }
 };
 /* ---- 通知开关：写 config.json 的 notify，守护/界面下一次发通知时生效 ---- */
-const notifyDefaults = {enabled:true, auth_ok:true, auth_error:true, update:true, maintenance:true};
+const notifyDefaults = {enabled:true, auth_ok:true, auth_ok_service:true, auth_ok_user:true, auth_error:true, update:true, maintenance:true};
 let notifyState = Object.assign({}, notifyDefaults);
 const notifyKeys = {
   swNotifyEnabled: 'enabled',
   swNotifyAuthOk: 'auth_ok',
+  swNotifyAuthOkService: 'auth_ok_service',
+  swNotifyAuthOkUser: 'auth_ok_user',
   swNotifyAuthError: 'auth_error',
   swNotifyUpdate: 'update',
   swNotifyMaintenance: 'maintenance',

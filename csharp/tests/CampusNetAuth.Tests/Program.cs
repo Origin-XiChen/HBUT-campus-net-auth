@@ -225,6 +225,7 @@ public static class Program
         Run("守护循环（残留会话主动下线重试）", DaemonLoopTests.StaleSessionRecovery);
 
         Run("通知开关（默认全开）", NotifySettingsTests.DefaultsAllowAll);
+        Run("通知开关（认证成功拆两类）", NotifySettingsTests.AuthOkParentAndChildren);
         Run("通知开关（总开关静音，测试仍可用）", NotifySettingsTests.MasterSwitchSilencesAllButTest);
         Run("通知开关（单主题独立）", NotifySettingsTests.TopicSwitchIsIndependent);
         Run("通知开关（配置归一）", NotifySettingsTests.SanitizeNormalizesNotify);
