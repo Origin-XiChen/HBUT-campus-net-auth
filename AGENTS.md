@@ -16,8 +16,9 @@
 git status -sb                 # 工作区是否干净、与远端是否一致
 git log --oneline -8           # 最近提交
 gh release list                # 最新 Release（gh 可能不在 PATH，见 §4）
-dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 94 项，应全绿）
+dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 107 项，应全绿）
 node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
+node --test tools/ui-behavior.test.mjs tools/privacy-guard.test.mjs
 ```
 
 任何一项不符合预期（有未提交改动、单测红、版本对不上），先查清原因再动手。
@@ -66,15 +67,15 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 - **界面**：WebView2 + 本地 HTTP，`/api/*` 需 `X-CNA-Token` 且 Host 必须回环；
   WebView2 Runtime 缺失时只弹提示（`MainForm.cs:403`），没有第二套界面。
   五个页签：连接与账号 / 开机认证 / 自动化与维护 / 设置 / 状态与日志。
-  **「开机认证」目前只有界面**且被红黑遮罩挡住（开发人员设置里开调试侧栏可解锁）：
-  `/api/service/*` 仍标 `supported=false`，等实机验证后再开放。
+  「开机认证」按 `/api/service/status` 的 `installed`、`supported` 与 SCM 状态展示；已装服务必须始终可管理。
 - **数据**：安装版 `%APPDATA%\CampusNetAuth`；开发/绿色版在 exe 同目录；`CNA_DATA_DIR` 可覆盖。
 - **版本单一来源**：`App.csproj` 与 `Setup.csproj` 的 `<Version>`（两处必须一致）。
 - **必须保留的兼容契约**：`DPAPI\x01` 与旧裸 DPAPI 凭据、state 合并写/原子写/fail-open、
   旧 Run 键与 VBS 自启迁移、旧绿色目录移入回收站、ePortal 协议与 RSA 逐字节契约。
-- **服务态（M1 已落，未对用户开放）**：`CampusNetAuth.exe service run|status|install|uninstall|restart`；
-  数据目录 `C:\ProgramData\CampusNetAuth`（`CNA_SERVICE=1` 决定），凭据优先 LSA Secret
-  （`CampusNetAuthSvc.Cred.v1`），失败降级机器 DPAPI（`svc-cred.bin`）。
+- **服务态**：`CampusNetAuth.exe service run|status|install|sync|uninstall|restart|start|stop`；
+  数据目录 `C:\ProgramData\CampusNetAuth`（`CNA_SERVICE=1` 决定），凭据只用机器 DPAPI + 独立文件 ACL（`svc-cred.bin`）。
+  `service sync` 需安装账号明确提权，停止服务后同步、重新启动并核对配置修订；禁止通过回环 `CONFIG` 写服务配置。
+  服务静默/恢复使用 SCM 的两个固定操作，通过匹配模式与 PID 的 `SNAP` 确认。不能将 `STOP_PENDING` 视为已停止。
   `VER` 回执新增 `mode=user|service`；用户态守护检测到服务在跑会直接退出。
   **开放条件**：开发版（版本含 `-`）直接允许；正式版需用户在「设置 → 开发人员设置」里
   打开「实验性：开机认证」（`experimental_service`）。安装走 `runas` 拉起**同一个 exe** 的
@@ -139,7 +140,7 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 | 改了什么 | 必须执行 |
 |---|---|
 | 任意 C# 代码 | `dotnet build csharp/CampusNetAuth.slnx` + `dotnet run --project csharp/tests/CampusNetAuth.Tests`（全绿） |
-| `csharp/ui/index.html` | `node tools/check-ui.mjs`（JS 语法 / 标签配对 / id 唯一性与引用） |
+| `csharp/ui/index.html` | `node tools/check-ui.mjs`（JS 语法 / 标签配对 / id 唯一性与引用）及 `node --test tools/ui-behavior.test.mjs`（页面行为） |
 | 测试 / 示例 / 文档 / 注释 / 配置 | `node tools/privacy-guard.mjs`（无真实个人信息；MAC 用合法合成占位值） |
 | 协议 / 登录 / 发现 / 判定 | 新增或更新 C# 自检；必要时真机**只读**探测（绝不发凭据）；RSA 黄金向量不得失效 |
 | C# 打包 / 版本 / 升级 | `csharp/build_installer.ps1` + C# 自检 + 校验 `releases.win.json` 与 nupkg 的 size/SHA1/SHA256 |
@@ -155,7 +156,7 @@ node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 - **隐私守卫**：`tools/privacy-guard.mjs` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
   路径、邮箱、token/私钥；新增示例数据必须用合成值并同步脚本里的 allowlist。失败信息只报
   文件与类别、不回显原值，避免 CI 日志二次泄露。守卫自身有测试：`node --test tools/privacy-guard.test.mjs`。
-- **覆盖现状（2026-12-11：C# 自检 94 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
+- **覆盖现状（C# 自检 107 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
   版本/产品名校验、本地 API 的 token + 回环 Host 鉴权、门户发现（重定向优先 / 跨主机拒绝 /
   备用路径 / 无登录页返回 null）、凭据提交门槛、公钥 pinning 四个分支、代理守卫决策矩阵、
   守护 `VER` 回执解析、**按 pid 强杀的归属校验**（含真子进程验证）、退避公式与可打断等待，
@@ -271,9 +272,7 @@ CampusNetAuth.exe test                # 自检（离线协议自测）
 > 版本号以 C# `csharp/src/CampusNetAuth.App/CampusNetAuth.App.csproj` 的 `<Version>` 为准
 > （`Setup.csproj` 必须同步），本表只做摘要。
 
-**当前开发线**：`main`（C# 主线），`AppInfo.Version = 1.2.0`；
-已发布 **V1.2.0 界面版**（设置页拆分、开发人员设置/调试侧栏、预览版更新通道；
-开机认证为界面占位并加了遮罩），上一版 **V1.1.1**（通知卡片布局修正）、**V1.1.0**（通知管理），
+**当前开发线**：`main`（C# 主线），`AppInfo.Version = 1.3.3`；已发布 **V1.3.3**（最新）。
 历史版本 V0.6.x（Python，已归档到 `archive/python-0.6.4`）、V0.7.0 绿色过渡版、V1.0.0 正式版、V1.0.1 补丁版、
 V1.0.2 界面版（最后一个绿色包）、V1.0.3 交互版（首个仅安装版）、
 V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体验版（线路测速选择）。
@@ -311,6 +310,10 @@ V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体
 | V1.1.0 | 2026-12-07 | 已发布 | **功能版**：新增通知管理（`notify` 段：总开关 + `auth_ok`/`auth_error`/`update`/`maintenance`），可按类别静音横幅与气泡，日志照记，「通知测试」不受限；自检 76 → 82 项 |
 | V1.1.1 | 2026-12-07 | 已发布 | **界面修正**：通知卡片改通栏 + 两列（原竖排四行会撑高栅格行、把邻居挤到半空）；修最小窗口 980×660 下说明折行；功能同 1.1.0 |
 | V1.2.0 | 2026-12-10 | 已发布 | **界面版**：设置页拆分（通知/代理/开发者/检测参数）、调试侧栏、稳定/开发更新通道；开机认证界面占位（红黑遮罩，未开放）；服务态基础 M1/M2 已落但未开放 |
+| V1.3.0 | 2026-12-13 | 已发布 | **开机认证转正**：真正的 SCM 服务宿主；免提权 `service start/stop`（SDDL 授权交互用户）；应用启动自愈、更新前停服务；合并 PR #9 并补 `Autostart.EnsureCommand()` 迁移；通知/日志区分「开机认证（登录前）」与「登录后」 |
+| V1.3.1 | 2026-12-14 | 已发布 | 日志/通知区分登录前与登录后 |
+| V1.3.2 | 2026-12-14 | 已发布 | 认证成功提示拆 `auth_ok`（父）+ `auth_ok_service` + `auth_ok_user` |
+| V1.3.3 | 2026-12-22 | 已发布 | **配置与服务同步版**：轮询保留未知字段并加表单草稿保护；配置写改读改写串行化（跨进程锁 + 失败拒绝覆盖）、账号与凭据成对更新可回滚、保存失败不覆盖旧配置；`service sync` 由安装账号提权同步服务配置/机器凭据并核对修订；手动下线静默由服务确认（自定义 SCM 控制码）；服务认证成功提醒改为打开界面补发本次开机最近一条；更新失败可恢复、任务结果区分 error/no_update/restarting/applied；服务生命周期等待状态与 STOP_PENDING 处理、状态与统计修复；新增离线回归测试（107 项）、UI 行为测试 |
 
 ## 10. 已知残留与下一版候选
 

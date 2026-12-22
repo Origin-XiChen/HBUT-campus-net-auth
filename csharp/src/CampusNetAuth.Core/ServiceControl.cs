@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text.Json.Nodes;
 
 namespace CampusNetAuth;
 
 public sealed class ServiceSnapshot
 {
     public bool Installed { get; init; }
+    public int State { get; init; }
     public bool Running { get; init; }
     public int Pid { get; init; }
     public string StartType { get; init; } = "";
@@ -47,8 +49,11 @@ public static class ServiceControl
         }
     }
 
+    internal static Func<ServiceSnapshot>? QueryOverride { get; set; }
+
     public static ServiceSnapshot Query()
     {
+        if (QueryOverride != null) return QueryOverride();
         try
         {
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(ServiceKey);
@@ -73,11 +78,14 @@ public static class ServiceControl
             }
             catch { }
 
+            var (state, pid) = QueryState();
             return new ServiceSnapshot
             {
                 Installed = true,
-                Running = IsRunning(),
-                Pid = Pid(),
+                State = state,
+                Running = state == ServiceStateRunning,
+                Pid = pid,
+                Error = state == 0 ? "无法查询服务运行状态" : null,
                 StartType = start switch { 2 => "auto", 3 => "manual", 4 => "disabled", _ => "unknown" },
                 Version = version,
                 ImagePath = exe,
@@ -92,6 +100,7 @@ public static class ServiceControl
     /// <summary>只查注册表判断"装没装"，不 spawn 进程——守护启动路径会频繁调用它。</summary>
     public static bool IsInstalled()
     {
+        if (QueryOverride != null) return QueryOverride().Installed;
         try
         {
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(ServiceKey);
@@ -103,7 +112,7 @@ public static class ServiceControl
         }
     }
 
-    public static bool IsRunning() => Pid() > 0;
+    public static bool IsRunning() => QueryOverride?.Invoke().Running ?? Pid() > 0;
 
     private static int Pid()
     {
@@ -111,7 +120,13 @@ public static class ServiceControl
         return state == ServiceStateRunning ? pid : 0;
     }
 
-    private const int ServiceStateRunning = 4;
+    public const int ServiceStateStopped = 1;
+    public const int ServiceStateStarting = 2;
+    public const int ServiceStateStopping = 3;
+    public const int ServiceStateRunning = 4;
+    internal const int PauseReconnect = 128;
+    internal const int ResumeReconnect = 129;
+    private const uint ServiceUserDefinedControl = 0x0100;
     private const uint ScManagerConnect = 0x0001;
     private const uint ServiceQueryStatus = 0x0004;
     private const uint ServiceStart = 0x0010;
@@ -180,7 +195,45 @@ public static class ServiceControl
         finally { CloseServiceHandle(scm); }
     }
 
-    /// <summary>用 SCM API 启动，不 spawn sc.exe；1056 = 已在运行，按成功处理。</summary>
+    internal static (bool Ok, string Message) WaitForState(int target, int seconds,
+        Func<int>? read = null, Action<int>? delay = null)
+    {
+        read ??= () => QueryState().State;
+        delay ??= Thread.Sleep;
+        var deadline = Environment.TickCount64 + seconds * 1000L;
+        var action = target == ServiceStateStopped ? "停止" : "启动";
+        while (true)
+        {
+            var state = read();
+            if (state == target) return (true, "服务已" + action);
+            if (state == 0) return (false, "无法确认服务状态");
+            if (target == ServiceStateRunning && state == ServiceStateStopped)
+                return (false, "服务启动后已退出，请检查服务日志");
+            if (Environment.TickCount64 >= deadline) return (false, $"服务{action}超时（{seconds} 秒）");
+            delay(150);
+        }
+    }
+
+    // 仅允许 SCM 已授权的交互用户请求两种固定动作，时长由服务自己的配置决定。
+    internal static bool SetReconnectPause(bool pause)
+    {
+        var scm = OpenSCManager(null, null, ScManagerConnect);
+        if (scm == IntPtr.Zero) return false;
+        try
+        {
+            var svc = OpenService(scm, Name, ServiceUserDefinedControl);
+            if (svc == IntPtr.Zero) return false;
+            try
+            {
+                var status = new ServiceStatus();
+                return ControlService(svc, pause ? PauseReconnect : ResumeReconnect, ref status);
+            }
+            finally { CloseServiceHandle(svc); }
+        }
+        finally { CloseServiceHandle(scm); }
+    }
+
+    /// <summary>用 SCM API 启动，1056 也要等到明确运行。</summary>
     private static (bool Ok, string Message) StartViaApi()
     {
         var scm = OpenSCManager(null, null, ScManagerConnect);
@@ -195,30 +248,31 @@ public static class ServiceControl
                 if (!StartService(svc, 0, null))
                 {
                     var err = Marshal.GetLastWin32Error();
-                    if (err == 1056) return (true, "服务已在运行");
-                    return (false, "启动服务失败（错误码 " + err + "）");
+                    if (err != 1056) return (false, "启动服务失败（错误码 " + err + "）");
                 }
             }
             finally { CloseServiceHandle(svc); }
         }
         finally { CloseServiceHandle(scm); }
 
-        for (var i = 0; i < 30 && QueryState().State != ServiceStateRunning; i++) Thread.Sleep(150);
-        return QueryState().State == ServiceStateRunning
-            ? (true, "服务已启动")
-            : (false, "服务启动超时（30 秒内未进入运行状态）");
+        return WaitForState(ServiceStateRunning, 30);
     }
 
     /// <summary>
     /// 安装服务：建目录 → 收紧 ACL → 写凭据 → 建服务 → 授权 → 启动 → 移除 Run 键。
     /// 任一步失败都按逆序回滚：不留"半个服务"、不留机器级凭据、用户配置回到 off。
     /// </summary>
-    public static (bool Ok, string Message) Install(string exePath, string? password, string? ownerSid)
+    public static (bool Ok, string Message) Install(string exePath, string ownerSid)
     {
         if (!IsElevated) return (false, "安装系统服务需要管理员权限");
         // 已存在时绝不继续：回滚逻辑会删服务与凭据，等于把正常安装拆掉
-        if (IsInstalled())
+        var existing = Query();
+        if (existing.Error != null) return (false, existing.Error);
+        if (existing.Installed)
             return (false, "服务已安装（" + Name + "）。要重装请先执行 service uninstall。");
+        var (userCfg, password) = Config.ReadAccount();
+        if (string.IsNullOrEmpty(password) || userCfg.GetString("username").Length == 0 || ownerSid.Length == 0)
+            return (false, "当前 Windows 账号尚未配置校园网账号和密码");
 
         var steps = new List<string>();
         var dataDir = AppInfo.ServiceDataDir;
@@ -227,14 +281,9 @@ public static class ServiceControl
 
         void Rollback(string why)
         {
-            try { Sc("stop", Name); } catch { }
-            if (serviceCreated) Sc("delete", Name);
-            if (credWritten) ServiceCredential.Delete();
-            var c = Config.Sanitize(Config.Load());
-            c["service_mode"] = "off";
-            Config.Save(c);
-            Autostart.InstallIfMissing();
-            Log.Warn("服务安装回滚（{0}）：已撤销服务与凭据，自启恢复为注册表", why);
+            if (serviceCreated && !RemoveService().Ok) Log.Warn("服务回滚未完成，请执行 service uninstall");
+            else if (!serviceCreated && credWritten && !ServiceCredential.Delete()) Log.Warn("服务凭据回滚失败");
+            Log.Warn("服务安装中止：{0}", why);
         }
 
         try
@@ -247,20 +296,17 @@ public static class ServiceControl
             }
             steps.Add("目录权限已收紧（仅 SYSTEM/Administrators 可写）");
 
-            if (!ServiceCredential.Save(password ?? ""))
-            {
-                Rollback("凭据写入失败");
-                return (false, "写入服务凭据失败（LSA 与 DPAPI 都不可用）");
-            }
+            var saveError = SaveServiceAccount(userCfg, password, ownerSid);
+            if (saveError != null) return (false, saveError);
             credWritten = true;
             steps.Add("凭据已写入（" + ServiceCredential.Kind + "）");
 
             // 用户态守护还占着 47667 的话，服务一起来就绑定失败、直接退出 1
-            if (Daemon.Stop(4)) steps.Add("已停止用户态守护（释放控制端口）");
-
-            // 服务读的是 ProgramData 下那份配置；只写用户的 %APPDATA% 会让它认成"没配账号"
-            var userCfg = Config.Sanitize(Config.Load());
-            Config.SaveAt(Path.Combine(dataDir, "config.json"), userCfg);
+            if (!Daemon.Stop(4))
+            {
+                Rollback("守护未退出");
+                return (false, "无法停止用户守护");
+            }
             steps.Add("服务配置已写入 ProgramData");
 
             var binPath = $"\"{exePath}\" service run";
@@ -277,10 +323,10 @@ public static class ServiceControl
             var sd = Sc("sdset", Name, Sddl);
             steps.Add(sd.Code == 0 ? "已授权交互用户启停" : "授权失败（仍可用，但每次启停需管理员）");
 
-            var start = Sc("start", Name);
-            if (start.Code != 0)
+            var start = StartViaApi();
+            if (!start.Ok)
             {
-                var detail = Tail(start.Output);
+                var detail = start.Message;
                 var why = ServiceLogTail();
                 Rollback("服务启动失败");
                 return (false, "服务已创建但启动失败（" + detail + "）。"
@@ -288,11 +334,12 @@ public static class ServiceControl
             }
             steps.Add("服务已启动");
 
+            if (!Config.Edit(cfg => { cfg["service_mode"] = "on"; cfg["service_owner_sid"] = ownerSid; }))
+            {
+                Rollback("用户配置写入失败");
+                return (false, "无法保存用户托管配置，已中止安装");
+            }
             Autostart.UninstallIfOwned();
-            var cfg = Config.Sanitize(Config.Load());
-            cfg["service_mode"] = "on";
-            cfg["service_owner_sid"] = ownerSid ?? "";
-            Config.Save(cfg);
             steps.Add("已切换为服务托管（登录自启已移除）");
             return (true, string.Join("；", steps));
         }
@@ -303,26 +350,76 @@ public static class ServiceControl
         }
     }
 
+    internal static string? SaveServiceAccount(JsonObject cfg, string password, string ownerSid)
+    {
+        var path = Path.Combine(AppInfo.ServiceDataDir, "config.json");
+        var copy = (JsonObject)cfg.DeepClone();
+        copy["service_mode"] = "on";
+        copy["service_owner_sid"] = ownerSid;
+        copy["service_revision"] = Guid.NewGuid().ToString("N");
+        return Config.SavePair(path, copy, ServiceCredential.FallbackPath,
+            file => ServiceCredential.SaveAt(file, password),
+            () => JsonNode.DeepEquals(Json.TryLoadObject(path), copy) && ServiceCredential.Load() == password);
+    }
+
+    public static (bool Ok, string Message) Sync(string ownerSid)
+    {
+        if (!IsElevated) return (false, "同步服务配置需要管理员权限");
+        var svc = Query();
+        if (!svc.Installed || svc.Error != null || !string.Equals(svc.ImagePath, AppInfo.ExePath, StringComparison.OrdinalIgnoreCase))
+            return (false, "未找到由本程序管理的服务");
+        var (cfg, password) = Config.ReadAccount();
+        var previous = Json.TryLoadObject(Path.Combine(AppInfo.ServiceDataDir, "config.json"));
+        var owner = previous.GetString("service_owner_sid");
+        if (owner.Length == 0) owner = cfg.GetString("service_owner_sid");
+        if (owner.Length == 0 || owner != ownerSid) return (false, "请使用安装服务的 Windows 账号授权同步");
+        if (string.IsNullOrEmpty(password) || cfg.GetString("username").Length == 0)
+            return (false, "请先保存当前用户的账号和密码");
+        if (previous.GetBool("pin_pubkey", true) && !cfg.GetBool("pin_pubkey", true))
+            return (false, "同步不能关闭服务的公钥校验");
+        var stop = StopService();
+        if (!stop.Ok) return stop;
+        var error = SaveServiceAccount(cfg, password, ownerSid);
+        if (error != null)
+        {
+            var restored = svc.Running && StartViaApi().Ok;
+            return (false, error + (restored ? "，已恢复原服务" : "，服务已停止"));
+        }
+        var start = StartService();
+        if (!start.Ok) return (false, "配置已保存，" + start.Message);
+        var revision = Json.TryLoadObject(Path.Combine(AppInfo.ServiceDataDir, "config.json")).GetString("service_revision");
+        var loaded = Json.TryLoadObject(Path.Combine(AppInfo.ServiceDataDir, "state.json")).GetString("service_revision");
+        return revision.Length > 0 && loaded == revision
+            ? (true, "已同步账号和配置，服务已重新启动") : (false, "服务已启动，但无法确认新配置已生效");
+    }
+
+    private static (bool Ok, string Message) RemoveService()
+    {
+        var stop = StopService();
+        if (!stop.Ok) return stop;
+        if (IsInstalled())
+        {
+            var del = Sc("delete", Name);
+            if (del.Code != 0) return (false, "删除服务失败：" + Tail(del.Output));
+            for (var i = 0; i < 30 && IsInstalled(); i++) Thread.Sleep(100);
+        }
+        var check = Query();
+        if (check.Installed || check.Error != null) return (false, "无法确认服务已移除，请稍后重试");
+        return ServiceCredential.Delete() ? (true, "服务与机器级凭据已移除")
+            : (false, "服务已移除，但机器级凭据删除失败，请重试 service uninstall");
+    }
+
     public static (bool Ok, string Message) Uninstall()
     {
         if (!IsElevated) return (false, "卸载系统服务需要管理员权限");
         try
         {
-            Sc("stop", Name);
-            for (var i = 0; i < 20 && IsRunning(); i++) Thread.Sleep(200);
-            var del = Sc("delete", Name);
-            if (del.Code != 0 && Query().Installed)
-                return (false, "删除服务失败：" + Tail(del.Output));
-
-            var credGone = ServiceCredential.Delete();
-            var cfg = Config.Sanitize(Config.Load());
-            cfg["service_mode"] = "off";
-            cfg["service_owner_sid"] = "";
-            Config.Save(cfg);
-            Autostart.InstallIfMissing();
-            return credGone
-                ? (true, "服务已卸载，已恢复登录后自启")
-                : (true, "服务已卸载、自启已恢复，但机器级凭据删除失败——请以 SYSTEM 复核，否则旧密码仍可解");
+            var removed = RemoveService();
+            if (!removed.Ok) return removed;
+            if (!Config.Edit(cfg => { cfg["service_mode"] = "off"; cfg["service_owner_sid"] = ""; }))
+                return (false, "服务已移除，但用户配置写入失败");
+            return Autostart.InstallIfMissing() ? (true, "服务已卸载，已恢复登录后自启")
+                : (false, "服务已卸载，但恢复登录后自启失败");
         }
         catch (Exception e)
         {
@@ -338,17 +435,16 @@ public static class ServiceControl
     {
         try
         {
-            if (!IsInstalled()) return;
+            if (!IsInstalled() && !ServiceCredential.HasFiles) return;
             if (!IsElevated)
             {
                 Log.Warn("应用卸载时检测到 {0} 仍存在，但当前没有管理员权限，未能删除。" +
                          "请以管理员执行：CampusNetAuth.exe service uninstall", Name);
                 return;
             }
-            Sc("stop", Name);
-            Sc("delete", Name);
-            ServiceCredential.Delete();
-            Log.Info("应用卸载：系统服务与机器级凭据已清理");
+            var result = RemoveService();
+            if (result.Ok) Log.Info("应用卸载：{0}", result.Message);
+            else Log.Warn("应用卸载清理失败：{0}", result.Message);
         }
         catch (Exception e)
         {
@@ -362,20 +458,21 @@ public static class ServiceControl
     /// </summary>
     public static (bool Ok, string Message) StartService()
     {
-        if (!IsInstalled()) return (false, "服务尚未安装");
+        var snapshot = Query();
+        if (snapshot.Error != null) return (false, snapshot.Error);
+        if (!snapshot.Installed) return (false, "服务尚未安装");
+        if (snapshot.Running) return (true, "服务已在运行");
+        if (snapshot.State == ServiceStateStarting) return WaitForState(ServiceStateRunning, 30);
+        if (snapshot.State != ServiceStateStopped) return (false, "服务尚未停止，暂时无法启动");
         // 服务装着就等于托管：把标记校正回来，避免"已安装但 service_mode=off"这种不一致，
         // 它会让更新流程误判"没有服务"而不去停服务，最后又被文件锁挡住
-        var cfg = Config.Sanitize(Config.Load());
-        if (cfg.GetString("service_mode") != "on")
-        {
-            cfg["service_mode"] = "on";
-            Config.Save(cfg);
-        }
+        if (Config.Load().GetString("service_mode") != "on" && !Config.Edit(c => c["service_mode"] = "on"))
+            return (false, "无法保存服务托管配置");
         // 用户态守护占着 47667 时，服务一起来就绑定失败退出 1：先让它让位
         if (!AppInfo.IsServiceMode && Daemon.IsRunning())
         {
             Log.Info("启动服务前先停止用户态守护，释放控制端口");
-            Daemon.Stop(6);
+            if (!Daemon.Stop(6)) return (false, "用户态守护未退出，未启动服务");
         }
         return StartViaApi();
     }
@@ -387,8 +484,12 @@ public static class ServiceControl
     /// </summary>
     public static (bool Ok, string Message) StopService(int waitSeconds = 25)
     {
-        if (!IsInstalled()) return (true, "服务未安装");
-        if (QueryState().State != ServiceStateRunning) return (true, "服务未在运行");
+        var snapshot = Query();
+        if (snapshot.Error != null) return (false, snapshot.Error);
+        if (!snapshot.Installed) return (true, "服务未安装");
+        if (snapshot.State == ServiceStateStopped) return (true, "服务已停止");
+        if (snapshot.State == ServiceStateStopping) return WaitForState(ServiceStateStopped, waitSeconds);
+        if (snapshot.State != ServiceStateRunning) return (false, "服务状态不允许停止，请稍后重试");
 
         var scm = OpenSCManager(null, null, ScManagerConnect);
         if (scm == IntPtr.Zero) return (false, "无法打开服务管理器（错误码 " + Marshal.GetLastWin32Error() + "）");
@@ -402,30 +503,21 @@ public static class ServiceControl
                 if (!ControlService(svc, ControlStop, ref status))
                 {
                     var err = Marshal.GetLastWin32Error();
-                    if (err == 1062) return (true, "服务未在运行");
-                    return (false, "停止服务失败（错误码 " + err + "）");
+                    if (err is not (1062 or 1061)) return (false, "停止服务失败（错误码 " + err + "）");
                 }
             }
             finally { CloseServiceHandle(svc); }
         }
         finally { CloseServiceHandle(scm); }
 
-        var deadline = Environment.TickCount64 + waitSeconds * 1000L;
-        while (Environment.TickCount64 < deadline)
-        {
-            if (QueryState().State != ServiceStateRunning) return (true, "服务已停止");
-            Thread.Sleep(200);
-        }
-        return (false, "服务停止超时（" + waitSeconds + " 秒）");
+        return WaitForState(ServiceStateStopped, waitSeconds);
     }
 
     public static (bool Ok, string Message) Restart()
     {
         if (!IsElevated) return (false, "重启服务需要管理员权限");
-        Sc("stop", Name);
-        for (var i = 0; i < 30 && IsRunning(); i++) Thread.Sleep(200);
-        var start = Sc("start", Name);
-        return start.Code == 0 ? (true, "服务已重启") : (false, "重启失败：" + Tail(start.Output));
+        var stop = StopService();
+        return stop.Ok ? StartService() : stop;
     }
 
     /// <summary>服务启动失败时最有用的就是它的日志尾部（SYSTEM 写在 ProgramData）。</summary>

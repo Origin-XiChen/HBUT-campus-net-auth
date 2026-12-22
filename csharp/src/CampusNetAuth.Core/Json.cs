@@ -20,13 +20,14 @@ public static class Json
 
     public static JsonObject LoadObject(string path)
     {
-        using var fs = File.OpenRead(path);
+        // 读者持有旧版本的句柄时仍允许写者原子替换文件。
+        using var fs = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         var node = JsonNode.Parse(fs, documentOptions: new JsonDocumentOptions
         {
             AllowTrailingCommas = true,
             CommentHandling = JsonCommentHandling.Skip,
         });
-        return node as JsonObject ?? new JsonObject();
+        return node as JsonObject ?? throw new JsonException("预期 JSON 对象");
     }
 
     public static JsonObject TryLoadObject(string path)

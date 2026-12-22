@@ -14,7 +14,7 @@ public sealed class ApiServer : IDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly Dictionary<string, TaskEntry> _tasks = new();
     private readonly object _lock = new();
-    private (long Time, bool? Online, JsonObject Info, bool? Portal)? _probe;
+    private (long Time, string Host, int Port, string Index, bool? Online, JsonObject Info, bool? Portal)? _probe;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private readonly bool _firstDeploy;
@@ -107,17 +107,27 @@ public sealed class ApiServer : IDisposable
             case "/api/config":
                 if (request.Method == "GET")
                     return JsonResponse(new JsonObject { ["ok"] = true, ["cfg"] = Config.Load() });
-                var cfg = Config.Load();
-                foreach (var kv in data)
+                if (data.ContainsKey("username"))
+                    return JsonResponse(new JsonObject { ["ok"] = false, ["error"] = "请在连接页一并保存账号和密码" });
+                var saved = Config.Edit(cfg =>
                 {
-                    if (kv.Key is "username" or "service" or "proxy_guard" or "notify"
-                        or "dev_mode" or "update_channel" or "experimental_service"
-                        or "interval" or "offline_interval" or "retry_interval"
-                        or "max_interval" or "timeout")
-                        cfg[kv.Key] = kv.Value?.DeepClone();
-                }
-                Config.Save(Config.Sanitize(cfg));
-                return JsonResponse(new JsonObject { ["ok"] = true });
+                    foreach (var kv in data)
+                    {
+                        if (kv.Key == "notify" && kv.Value is JsonObject changes)
+                        {
+                            foreach (var item in changes) cfg["notify"]![item.Key] = item.Value?.DeepClone();
+                        }
+                        else if (kv.Key is "service" or "proxy_guard" or "dev_mode" or "update_channel"
+                            or "experimental_service" or "interval" or "offline_interval" or "retry_interval"
+                            or "max_interval" or "timeout") cfg[kv.Key] = kv.Value?.DeepClone();
+                    }
+                });
+                return JsonResponse(new JsonObject
+                {
+                    ["ok"] = saved,
+                    ["error"] = saved ? null : "配置写入失败，请检查目录权限或磁盘空间",
+                    ["service_installed"] = ServiceControl.IsInstalled(),
+                });
             case "/api/connect":
                 return JsonResponse(Connect(data));
             case "/api/service/status":
@@ -135,6 +145,7 @@ public sealed class ApiServer : IDisposable
                     ["reason"] = dev ? ""
                         : "开机认证是实验性功能：请到「设置 → 开发人员设置」打开开关",
                     ["running"] = snap.Running,
+                    ["scm_state"] = snap.State,
                     ["pid"] = snap.Pid,
                     ["start_type"] = snap.StartType,
                     ["version"] = snap.Version,
@@ -144,6 +155,7 @@ public sealed class ApiServer : IDisposable
                 });
             }
             case "/api/service/install":
+            case "/api/service/sync":
             case "/api/service/uninstall":
             case "/api/service/restart":
                 if (!ServiceAllowed())
@@ -179,7 +191,9 @@ public sealed class ApiServer : IDisposable
                     ["message"] = "",
                 });
             case "/api/logout":
-                return JsonResponse(Logout());
+                var logout = UserConnection.Logout();
+                InvalidateProbe();
+                return JsonResponse(logout);
             case "/api/log":
             {
                 var n = 200;
@@ -272,10 +286,8 @@ public sealed class ApiServer : IDisposable
                 return JsonResponse(new JsonObject
                 {
                     // 下载任务只保留一个：弹窗重开/重复点击时复用同一次下载，避免 Velopack 锁冲突
-                    ["id"] = AppInfo.IsInstalled
-                        ? StartTask(() => VelopackUpdater.DownloadAndApply(mirror),
-                            "update_install", reuseRunning: true)
-                        : StartTask(UpdateInstallTask, "update_install", reuseRunning: true),
+                    ["id"] = StartUpdateTask(() => AppInfo.IsInstalled
+                        ? VelopackUpdater.DownloadAndApply(mirror) : UpdateInstallTask()),
                 });
             }
             case "/api/upgrade/apply":
@@ -355,12 +367,13 @@ public sealed class ApiServer : IDisposable
     }
 
     // ---------- 状态 ----------
-    private void Probe(JsonObject cfg, PortalClient client,
+    private void Probe(PortalClient client, string index,
         out bool? online, out JsonObject info, out bool? portal)
     {
         lock (_lock)
         {
-            if (_probe is { } cached && Utils.Now() - cached.Time < 5)
+            if (_probe is { } cached && cached.Host == client.Host && cached.Port == client.Port
+                && cached.Index == index && Utils.Now() - cached.Time < 5)
             {
                 online = cached.Online;
                 info = (JsonObject)cached.Info.DeepClone();
@@ -375,13 +388,10 @@ public sealed class ApiServer : IDisposable
         if (o == null)
         {
             p = client.PortalReachable();
-            if (p == true) i = client.OnlineInfo() ?? new JsonObject();
         }
-        else if (o == true)
-        {
-            i = client.OnlineInfo() ?? new JsonObject();
-        }
-        lock (_lock) _probe = (Utils.Now(), o, i, p);
+        if ((o == true || p == true) && index.Length > 0)
+            i = PortalClient.DisplayInfo(client.OnlineInfo(index));
+        lock (_lock) _probe = (Utils.Now(), client.Host, client.Port, index, o, i, p);
         online = o;
         info = (JsonObject)i.DeepClone();
         portal = p;
@@ -391,9 +401,9 @@ public sealed class ApiServer : IDisposable
     {
         var cfg = Config.Load();
         var client = new PortalClient(cfg);
-        Probe(cfg, client, out var online, out var info, out var portal);
-
         var st = State.Load();
+        var svc = ServiceControl.Query();
+        Probe(client, svc.Running ? "" : st.GetString("userIndex"), out var online, out var info, out var portal);
         var (stale, daemonVer, _) = Daemon.Stale();
         var running = Daemon.IsRunning();
         var (candidate, candidateVer) = Upgrade.FindCandidate();
@@ -408,8 +418,6 @@ public sealed class ApiServer : IDisposable
         var proxy = ProxyGuard.GetState();
         var foreign = new JsonArray();
         foreach (var f in _foreignFiles) foreign.Add(f);
-
-        HealServiceIfNeeded(cfg);
 
         var status = new JsonObject
         {
@@ -450,54 +458,44 @@ public sealed class ApiServer : IDisposable
             // "The node already has a parent"
             ["stats"] = StatsTotals.Load().DeepClone(),
             ["last_error"] = st["last_error"]?.DeepClone(),
+            ["auth_owner"] = st.GetString("auth_owner"),
+            ["auth_at"] = st.GetInt64("auth_at"),
+            ["source"] = "user",
             ["proxy"] = ProxyJson(proxy),
             ["proxy_guard"] = cfg.GetString("proxy_guard", "auto"),
             ["data_dir"] = AppInfo.DataDir,
-            ["service_mode"] = cfg.GetString("service_mode", "off"),
+            ["service_mode"] = svc.Installed ? "on" : "off",
+            ["service_running"] = svc.Running,
             ["proxy_backup"] = st["proxy_backup"]?.DeepClone(),
         };
 
         // 服务托管时，事件/统计/最近认证都在服务进程里（数据目录也不同），
         // 界面不能读用户态那份，否则仪表盘永远是空的。
-        if (cfg.GetString("service_mode") == "on")
+        if (svc.Running)
         {
-            var snap = ServiceSnapshot();
+            status["daemon_pid"] = svc.Pid;
+            status["daemon_version"] = svc.Version;
+            status["daemon"] = true;
+            status["source"] = "service";
+            status["auth_at"] = 0;
+            status["auth_owner"] = "";
+            status["stats"] = new JsonObject();
+            status["events"] = new JsonArray();
+            status["last_error"] = null;
+            var snap = Daemon.ServiceSnapshot(svc.Pid);
             if (snap != null)
             {
-                status["daemon"] = true;
-                status["daemon_pid"] = snap["pid"]?.DeepClone();
                 status["daemon_version"] = snap["version"]?.DeepClone();
                 status["events"] = snap["events"]?.DeepClone() ?? new JsonArray();
                 status["stats"] = snap["stats"]?.DeepClone();
                 status["last_error"] = snap["last_error"]?.DeepClone();
                 status["auth_owner"] = snap["auth_owner"]?.DeepClone();
                 status["auth_at"] = snap["auth_at"]?.DeepClone();
-                status["source"] = "service";
+                status["info"] = online == true ? PortalClient.DisplayInfo(snap["info"] as JsonObject) : new JsonObject();
+                if (online == true) Notify.ServiceAuthOnce(snap);
             }
         }
         return status;
-    }
-
-    /// <summary>从服务守护拿 SNAP 快照；短超时，服务没起来时不影响界面刷新。</summary>
-    private static JsonObject? ServiceSnapshot()
-    {
-        try
-        {
-            using var client = new TcpClient();
-            if (!client.ConnectAsync("127.0.0.1", AppInfo.SingletonPort).Wait(400)) return null;
-            var stream = client.GetStream();
-            stream.ReadTimeout = 500;
-            stream.WriteTimeout = 500;
-            stream.Write(Encoding.UTF8.GetBytes("SNAP"));
-            var buffer = new byte[16384];
-            var n = stream.Read(buffer, 0, buffer.Length);
-            if (n <= 0) return null;
-            return JsonNode.Parse(Encoding.UTF8.GetString(buffer, 0, n)) as JsonObject;
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private static JsonObject ProxyJson(ProxyGuard.ProxyState s) => new()
@@ -526,81 +524,56 @@ public sealed class ApiServer : IDisposable
     // ---------- 动作 ----------
     private JsonObject Connect(JsonObject data)
     {
-        var cfg = Config.Load();
+        var fields = new JsonObject();
         if (data["host"] != null)
         {
             // 界面显示/提交的是 host:port；拆开存，否则会变成 host:80:80
             var (h, p) = Utils.ParseHostPort(data.GetString("host"));
-            if (h != null) cfg["portal_host"] = h;
-            if (p != null) cfg["portal_port"] = p.Value;
+            if (h == null) return new JsonObject { ["ok"] = false, ["error"] = "门户地址格式不正确" };
+            fields["portal_host"] = h;
+            if (p != null) fields["portal_port"] = p.Value;
         }
-        if (data["username"] != null) cfg["username"] = data["username"]!.DeepClone();
-        if (data["service"] != null) cfg["service"] = data["service"]!.DeepClone();
-        var password = data.GetString("password");
-        Config.Save(Config.Sanitize(cfg));
-        if (password.Length > 0 && !CredentialStore.Save(password))
-            return new JsonObject { ["ok"] = false, ["error"] = "密码保存失败（DPAPI）" };
-
-        cfg = Config.Load();
-        var cred = CredentialStore.Load();
+        if (data["username"] != null) fields["username"] = data["username"]!.DeepClone();
+        if (data["service"] != null) fields["service"] = data["service"]!.DeepClone();
+        if (data.Count > 0)
+        {
+            var saved = Config.SaveAccount(fields, data.GetString("password"));
+            if (saved.Config == null) return new JsonObject { ["ok"] = false, ["error"] = saved.Error };
+            InvalidateProbe();
+        }
+        var (cfg, cred) = Config.ReadAccount();
         if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
             return new JsonObject { ["ok"] = false, ["error"] = "尚未配置账号密码" };
 
-        LogoutPause.Clear();
+        var serviceInstalled = ServiceControl.IsInstalled();
+        var resume = LogoutPause.Coordinate(false, 0);
+        if (!resume.Ok) return new JsonObject
+        {
+            ["ok"] = false, ["error"] = resume.Error, ["saved"] = data.Count > 0, ["service_installed"] = serviceInstalled,
+        };
         var client = new PortalClient(cfg);
 
         var (online, _) = client.CheckOnline();
         if (online == true)
         {
             InvalidateProbe();
-            return new JsonObject { ["ok"] = true, ["result"] = "already_online" };
+            return new JsonObject { ["ok"] = true, ["result"] = "already_online", ["service_installed"] = serviceInstalled };
         }
         var res = client.Login(cfg.GetString("username"), cred);
         InvalidateProbe();
         if (res.GetString("result") == "success")
         {
-            if (res.GetString("userIndex").Length > 0)
-            {
-                State.Update(new JsonObject
-                {
-                    ["userIndex"] = res.GetString("userIndex"),
-                    ["loginTime"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                }, "last_error");
-            }
-            return new JsonObject { ["ok"] = true, ["result"] = "success" };
+            UserConnection.RecordLogin(res);
+            return new JsonObject { ["ok"] = true, ["result"] = "success", ["service_installed"] = serviceInstalled };
         }
         return new JsonObject
         {
             ["ok"] = false,
+            ["saved"] = data.Count > 0,
+            ["service_installed"] = serviceInstalled,
             ["error"] = res.GetString("message", "登录失败"),
             ["hint"] = res.GetString("_hint"),
         };
-    }
-
-    private JsonObject Logout()
-    {
-        var cfg = Config.Load();
-        var cred = CredentialStore.Load();
-        var client = new PortalClient(cfg);
-        var res = client.Logout(State.Load().GetString("userIndex"));
-        var ok = res.GetString("result").ToLowerInvariant() == "success";
-        if (!ok && !string.IsNullOrEmpty(cred))
-        {
-            var r = client.Logout(null, forceByCred: true,
-                username: cfg.GetString("username"), password: cred);
-            ok = r.GetString("result").ToLowerInvariant() == "success";
-        }
-        if (!ok) return new JsonObject { ["ok"] = false, ["error"] = "门户未确认下线" };
-        State.Mutate(s =>
-        {
-            s.Remove("userIndex");
-            s.Remove("loginTime");
-            s.Remove("last_error");
-        });
-        var pause = cfg.GetInt("logout_pause", 600);
-        if (pause > 0) LogoutPause.Set(pause);
-        InvalidateProbe();
-        return new JsonObject { ["ok"] = true, ["rc"] = 0, ["pause"] = LogoutPause.Left() };
     }
 
     private void InvalidateProbe()
@@ -609,7 +582,13 @@ public sealed class ApiServer : IDisposable
     }
 
     // ---------- 任务 ----------
-    private string StartTask(Func<string> work, string name, bool reuseRunning = false)
+    private string StartTask(Func<string> work, string name) =>
+        StartTask(() => ("done", work()), name, false);
+
+    internal string StartUpdateTask(Func<(string Status, string Output)> work) =>
+        StartTask(work, "update_install", true);
+
+    private string StartTask(Func<(string Status, string Output)> work, string name, bool reuseRunning)
     {
         string id;
         TaskEntry entry;
@@ -631,13 +610,13 @@ public sealed class ApiServer : IDisposable
         {
             try
             {
-                var output = work();
+                var (status, output) = work();
                 lock (_lock)
                 {
-                    entry.Status = "done";
+                    entry.Status = status;
                     entry.Output = output;
                 }
-                Log.Info("后台任务完成（{0}），输出:\n{1}", name, Utils.Truncate(output, 4000));
+                Log.Info("后台任务（{0}）{1}，输出:\n{2}", name, status, Utils.Truncate(output, 4000));
             }
             catch (Exception e)
             {
@@ -686,21 +665,21 @@ public sealed class ApiServer : IDisposable
         return $"后台守护已重启为 v{AppInfo.Version}（原 v{before ?? "未知"}），新版本功能已生效。";
     }
 
-    private string UpdateInstallTask()
+    private (string Status, string Output) UpdateInstallTask()
     {
         var info = UpdateCheck.Get();
-        if (!(info.GetBool("ok") && info.GetBool("available")))
-            return "当前没有可用的新版本（请先点「检查更新」）";
+        if (!info.GetBool("ok")) return ("error", "请先检查更新");
+        if (!info.GetBool("available")) return ("no_update", "当前没有可用的新版本");
         var (path, err) = UpdateCheck.DownloadAsset(info);
-        if (path == null) return "下载失败：" + err;
+        if (path == null) return ("error", "下载失败：" + err);
         var (ok, msg) = Upgrade.Apply(path);
         if (!ok)
         {
             try { File.Delete(path); } catch { }
-            return "升级失败：" + msg;
+            return ("error", "升级失败：" + msg);
         }
         Notify.System("校园网无感认证", msg, 10, true, NotifyTopics.Update);
-        return msg;
+        return ("applied", msg);
     }
 
     private string UpgradeTask()
@@ -735,6 +714,16 @@ public sealed class ApiServer : IDisposable
         return sb.ToString();
     }
 
+    internal static string? UninstallBlocker()
+    {
+        if (_svcOp?.GetBool("running") == true) return "请等待服务操作完成";
+        var svc = ServiceControl.Query();
+        if (svc.Error != null) return "无法确认服务已移除：" + svc.Error;
+        if (svc.Installed) return "请先在「开机认证」中卸载系统服务，再卸载应用";
+        if (ServiceCredential.HasFiles) return "机器级凭据尚未清理，请以管理员身份执行 service uninstall 后重试";
+        return null;
+    }
+
     private static JsonObject LaunchUninstall()
     {
         if (!AppInfo.IsInstalled)
@@ -747,6 +736,8 @@ public sealed class ApiServer : IDisposable
         }
         try
         {
+            var blocker = UninstallBlocker();
+            if (blocker != null) return new JsonObject { ["ok"] = false, ["error"] = blocker };
             // BaseDir 是 <root>\current（Velopack 布局），卸载器固定在 <root>\Update.exe
             var root = Path.GetDirectoryName(
                 AppInfo.BaseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -763,6 +754,7 @@ public sealed class ApiServer : IDisposable
                 Thread.Sleep(400);
                 try
                 {
+                    if (UninstallBlocker() is { } reason) { Log.Warn("已中止卸载：{0}", reason); return; }
                     Process.Start(new ProcessStartInfo(updater, "--silent --uninstall")
                     {
                         WorkingDirectory = root,
@@ -856,39 +848,6 @@ public sealed class ApiServer : IDisposable
         catch (Exception e)
         {
             return "（暂无日志）" + e.Message;
-        }
-    }
-
-    /// <summary>
-    /// 自愈：应用自更新会连服务进程一起结束（同一个 exe 被替换），重启后服务不会自己回来。
-    /// 这里只在"已装 + 未运行"时尝试启动一次，失败也不打扰用户（dashboard 会显示已停止）。
-    /// </summary>
-    private static int _svcHealDone;
-    private static void HealServiceIfNeeded(JsonObject cfg)
-    {
-        if (Interlocked.Exchange(ref _svcHealDone, 1) == 1) return;
-        try
-        {
-            if (!ServiceControl.IsInstalled() || ServiceControl.IsRunning()) return;
-            var (ok, msg) = ServiceControl.StartService();
-            Log.Info("启动自愈：服务已安装但未运行 → {0}", msg);
-            if (!ok)
-            {
-                EventLog.Record("service", "服务未运行，自动启动失败：" + msg);
-                Notify.Custom(new NotifyRequest
-                {
-                    Kind = NotifyKind.Error,
-                    Topic = NotifyTopics.Maintenance,
-                    Title = "开机认证服务已停止",
-                    Message = "点「开机认证 → 启动服务」可恢复；升级后服务会被一起结束。",
-                    Context = "服务名 CampusNetAuthSvc",
-                    AutoCloseSeconds = 20,
-                });
-            }
-        }
-        catch (Exception e)
-        {
-            Log.Debug("服务自愈失败（忽略）: {0}", e.Message);
         }
     }
 

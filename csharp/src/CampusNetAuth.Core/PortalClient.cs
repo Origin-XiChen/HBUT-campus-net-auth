@@ -98,6 +98,16 @@ public sealed class PortalClient
             : Interface("getOnlineUserInfo", new JsonObject { ["userIndex"] = ui });
     }
 
+    // 状态接口只需要两个展示字段，门户的会话标识留在持有它的进程内。
+    public static JsonObject DisplayInfo(JsonObject? info)
+    {
+        var result = new JsonObject();
+        if (info == null || info.GetString("result", "success") != "success") return result;
+        foreach (var key in new[] { "userIp", "service" })
+            if (info[key] is JsonValue value && value.TryGetValue<string>(out var text)) result[key] = text;
+        return result;
+    }
+
     public JsonObject? Keepalive(string? userIndex = null)
     {
         var ui = userIndex ?? _userIndex;

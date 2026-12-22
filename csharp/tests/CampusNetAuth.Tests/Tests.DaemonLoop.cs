@@ -31,6 +31,7 @@ public static class DaemonLoopTests
 
     private static void ResetArtifacts()
     {
+        State.Update(new JsonObject(), "stats", "events", "auth_at", "auth_owner", "auth_epoch", "userIndex");
         foreach (var p in new[] { AppInfo.LogPath, AppInfo.DaemonPidPath })
         {
             try { if (File.Exists(p)) File.Delete(p); } catch { }
@@ -41,13 +42,6 @@ public static class DaemonLoopTests
     {
         AppInfo.SingletonPort = FakePortal.FreePort();
         var portalPort = FakePortal.FreePort();
-        // 本机若真装了服务并正在跑，47667 归服务所有，无法在这里模拟"用户态守护"。
-        // CI 上没有服务，用例照常执行；本地跑请先 service stop。
-        if (ServiceControl.IsInstalled() && ServiceControl.IsRunning())
-        {
-            Console.WriteLine("       [SKIP] 本机系统服务正在运行，跳过守护级用例（CI 无服务，照常跑）");
-            return;
-        }
         ResetArtifacts();
         Assert.True(CredentialStore.Save("selftest-password"), "应能写入测试凭据");
 
@@ -105,11 +99,13 @@ public static class DaemonLoopTests
             Assert.True(task.Wait(6000), "收到 STOP 应退出");
             Assert.Equal(0, exit, "正常退出码应为 0");
             Assert.False(Daemon.IsRunning(), "守护退出后不应再监听控制端口");
+            Assert.True(StatsTotals.Load().GetInt("state_flips") > 0, "恢复计数应落盘");
         }
         finally
         {
             if (!task.IsCompleted)
             {
+                Daemon.RequestStop();
                 try { task.Wait(3000); } catch { }
             }
         }
@@ -123,13 +119,6 @@ public static class DaemonLoopTests
     {
         AppInfo.SingletonPort = FakePortal.FreePort();
         var portalPort = FakePortal.FreePort();
-        // 本机若真装了服务并正在跑，47667 归服务所有，无法在这里模拟"用户态守护"。
-        // CI 上没有服务，用例照常执行；本地跑请先 service stop。
-        if (ServiceControl.IsInstalled() && ServiceControl.IsRunning())
-        {
-            Console.WriteLine("       [SKIP] 本机系统服务正在运行，跳过守护级用例（CI 无服务，照常跑）");
-            return;
-        }
         ResetArtifacts();
         Assert.True(CredentialStore.Save("selftest-password"), "应能写入测试凭据");
 
@@ -183,7 +172,7 @@ public static class DaemonLoopTests
             TaskCreationOptions.LongRunning);
         try
         {
-            Assert.True(WaitFor(() => LogText().Contains("登录成功")), "假门户应让登录返回成功");
+            Assert.True(WaitFor(() => LogText().Contains("门户已接受登录")), "假门户应让登录返回成功");
             Assert.True(WaitFor(() => LogText().Contains("登录后复核未通过")),
                 "登录成功但会话未建立时应识别为残留会话");
             Assert.True(WaitFor(() => LogText().Contains("主动下线")),
@@ -200,13 +189,51 @@ public static class DaemonLoopTests
             }
             Assert.True(task.Wait(6000), "收到 STOP 应退出");
             Assert.Equal(0, exit, "退出码应为 0");
+            Assert.Equal(0, StatsTotals.Load().GetInt("login_ok"));
+            Assert.Equal(1, StatsTotals.Load().GetInt("stale_recover"));
+            Assert.Equal(0L, State.Load().GetInt64("auth_at"));
+            Assert.DoesNotContain("login_ok", State.Load()["events"]?.ToJsonString() ?? "");
+            Assert.DoesNotContain("登录成功（", LogText());
         }
         finally
         {
             if (!task.IsCompleted)
             {
+                Daemon.RequestStop();
                 try { task.Wait(3000); } catch { }
             }
         }
+    }
+
+    public static void ReloadAndFlush()
+    {
+        ResetArtifacts();
+        AppInfo.SingletonPort = FakePortal.FreePort();
+        var renewed = 0;
+        using var portal = new FakePortal((_, path) =>
+        {
+            if (path.Contains("method=keepalive")) Interlocked.Increment(ref renewed);
+            return new FakePortal.Reply(200, path == "/probe" ? "online" : "{\"result\":\"success\"}");
+        });
+        var cfg = ServiceUiTests.LoopbackConfig(portal.Port);
+        cfg["username"] = "1234567890";
+        Assert.True(Config.Save(cfg));
+        Assert.True(CredentialStore.Save("selftest-password"));
+        State.Update(new JsonObject { ["userIndex"] = "test-session", ["stats"] = new JsonObject { ["keepalive_ok"] = 2 } });
+        var task = Task.Factory.StartNew(() => Daemon.Run(cfg), TaskCreationOptions.LongRunning);
+        try
+        {
+            Assert.True(WaitFor(() => Volatile.Read(ref renewed) > 0), "应发出续约");
+            Assert.IsNull(Daemon.ServiceSnapshot(Environment.ProcessId), "用户守护快照不能当成服务快照");
+            Assert.True(Config.Edit(c => c["interval"] = 45));
+            Assert.True(WaitFor(() => LogText().Contains("已重新加载配置，检测周期=45s")), "等待期间应采用新配置");
+        }
+        finally
+        {
+            Daemon.RequestStop();
+            Assert.True(task.Wait(4000));
+            File.Delete(AppInfo.ConfigPath);
+        }
+        Assert.Equal(3, StatsTotals.Load().GetInt("keepalive_ok"));
     }
 }

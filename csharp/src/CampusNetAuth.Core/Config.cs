@@ -90,14 +90,16 @@ public static class Config
         };
     }
 
-    public static JsonObject Load()
+    public static JsonObject Load() => Read() ?? Defaults();
+
+    private static JsonObject? Read()
     {
         var cfg = Defaults();
         if (File.Exists(AppInfo.ConfigPath))
         {
             try
             {
-                var user = Json.TryLoadObject(AppInfo.ConfigPath);
+                var user = Json.LoadObject(AppInfo.ConfigPath);
                 foreach (var kv in user)
                 {
                     cfg[kv.Key] = kv.Value?.DeepClone();
@@ -106,24 +108,131 @@ public static class Config
             catch (Exception e)
             {
                 Log.Warn("配置文件读取失败，使用默认配置: {0}", e.Message);
+                return null;
             }
         }
         return Sanitize(cfg);
     }
 
-    public static void Save(JsonObject cfg) => SaveAt(AppInfo.ConfigPath, cfg);
+    public static bool Save(JsonObject cfg) => SaveAt(AppInfo.ConfigPath, cfg);
+
+    // 配置必须读改写串行化；与可降级的运行状态不同，拿不到锁不能覆盖别人的更改。
+    private static CrossProcessLock WriteLock() => new(AppInfo.ConfigPath + ".lock", deleteOnClose: true);
+
+    public static bool Edit(Action<JsonObject> edit)
+    {
+        using var guard = WriteLock();
+        if (!guard.Acquired) return false;
+        var cfg = Read();
+        if (cfg == null) return false;
+        edit(cfg);
+        return Save(Sanitize(cfg));
+    }
 
     /// <summary>写到指定路径（服务态配置在 ProgramData，与用户的 %APPDATA% 是两份）。</summary>
-    public static void SaveAt(string path, JsonObject cfg)
+    public static bool SaveAt(string path, JsonObject cfg)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
             Json.SaveAtomic(path, cfg);
+            return true;
         }
         catch (Exception e)
         {
             Log.Error("保存配置失败: {0}", e.Message);
+            return false;
+        }
+    }
+
+    private static bool SameAccount(JsonObject a, JsonObject b) =>
+        a.GetString("username") == b.GetString("username") &&
+        a.GetString("portal_host") == b.GetString("portal_host") &&
+        a.GetInt("portal_port") == b.GetInt("portal_port");
+
+    public static (JsonObject Config, string? Password) ReadAccount()
+    {
+        using var guard = WriteLock();
+        var cfg = Read();
+        return (cfg ?? Defaults(), guard.Acquired && cfg != null ? CredentialStore.Load() : null);
+    }
+
+    public static (JsonObject? Config, string Error) SaveAccount(JsonObject fields, string password)
+    {
+        using var guard = WriteLock();
+        if (!guard.Acquired) return (null, "配置正在写入，请稍后重试");
+        var old = Read();
+        if (old == null) return (null, "原配置无法读取，未覆盖文件");
+        var cfg = (JsonObject)old.DeepClone();
+        foreach (var key in new[] { "portal_host", "portal_port", "username", "service" })
+            if (fields[key] != null) cfg[key] = fields[key]!.DeepClone();
+        Sanitize(cfg);
+        var changed = !SameAccount(old, cfg);
+        if (cfg.GetString("username").Length == 0) return (null, "请填写账号");
+        if (password.Length == 0 && (changed || string.IsNullOrEmpty(CredentialStore.Load())))
+            return (null, "首次配置或更改账号、门户时请重新输入密码");
+        if (password.Length > 0)
+        {
+            var error = SavePair(AppInfo.ConfigPath, cfg, AppInfo.CredPath,
+                path => CredentialStore.SaveAt(path, password));
+            if (error != null) return (null, error);
+        }
+        else if (!Save(cfg)) return (null, "配置写入失败，请检查目录权限或磁盘空间");
+        if (changed) State.Update(new JsonObject(), "userIndex", "loginTime", "online_info");
+        return (cfg, "");
+    }
+
+    // 新密文先就绪；切换账号前移走旧密文。即使中途退出也宁可缺凭据，不串用密码。
+    internal static string? SavePair(string configPath, JsonObject cfg, string credentialPath,
+        Func<string, bool> stage, Func<bool>? verify = null)
+    {
+        var pending = credentialPath + ".new";
+        var backup = credentialPath + ".bak";
+        var moved = false;
+        var configChanged = false;
+        var installed = false;
+        JsonObject? previous = null;
+        try
+        {
+            if (File.Exists(configPath)) previous = Json.LoadObject(configPath);
+            if (!stage(pending)) return "密码加密保存失败";
+            if (File.Exists(credentialPath))
+            {
+                File.Move(credentialPath, backup, true);
+                moved = true;
+            }
+            if (!SaveAt(configPath, cfg)) return "配置写入失败，请检查目录权限或磁盘空间";
+            configChanged = true;
+            File.Move(pending, credentialPath, true);
+            installed = true;
+            if (verify != null && !verify()) throw new IOException("配置或凭据回读失败");
+            if (moved) File.Delete(backup);
+            return null;
+        }
+        catch (Exception e)
+        {
+            Log.Error("更新配置与凭据失败：{0}", e.GetType().Name);
+            if (configChanged)
+            {
+                try
+                {
+                    if (installed) File.Delete(credentialPath);
+                    if (previous == null) File.Delete(configPath);
+                    else Json.SaveAtomic(configPath, previous);
+                    configChanged = false;
+                }
+                catch { return "配置回滚失败，请检查文件权限后重新保存账号和密码"; }
+            }
+            return "配置或凭据替换失败，请检查文件权限后重试";
+        }
+        finally
+        {
+            try
+            {
+                if (moved && !configChanged) File.Move(backup, credentialPath, true);
+            }
+            catch (Exception e) { Log.Error("处理凭据备份失败：{0}", e.GetType().Name); }
+            try { File.Delete(pending); } catch { }
         }
     }
 

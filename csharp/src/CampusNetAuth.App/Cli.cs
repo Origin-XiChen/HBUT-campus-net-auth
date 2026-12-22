@@ -73,7 +73,7 @@ internal static class Cli
         {
             case "setup": return CmdSetup(cfg);
             case "login": return CmdLogin(cfg, args);
-            case "logout": return CmdLogout(cfg);
+            case "logout": return CmdLogout();
             case "status": return CmdStatus(cfg);
             case "once": return CmdOnce(cfg);
             case "log": return CmdLog(args);
@@ -137,13 +137,14 @@ internal static class Cli
         var password = ReadPassword();
         Console.WriteLine();
 
-        Config.Save(Config.Sanitize(cfg));
-        if (password.Length > 0 && !CredentialStore.Save(password))
+        var saved = Config.SaveAccount(cfg, password);
+        if (saved.Config == null)
         {
-            Console.WriteLine("! 密码保存失败（DPAPI），请重试");
+            Console.WriteLine(saved.Error);
             return 1;
         }
-        Console.WriteLine("配置已保存。" + (password.Length > 0 ? "凭据已加密保存。" : ""));
+        Console.WriteLine("用户配置已保存。" + (password.Length > 0 ? "凭据已加密保存。" : ""));
+        if (ServiceControl.IsInstalled()) Console.WriteLine("系统服务未更改。可在「开机认证」中授权同步配置。");
         return 0;
     }
 
@@ -168,13 +169,15 @@ internal static class Cli
 
     private static int CmdLogin(JsonObject cfg, string[] args)
     {
-        LogoutPause.Clear();
-        var cred = CredentialStore.Load();
+        var (latest, cred) = Config.ReadAccount();
+        cfg = latest;
         if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
         {
             Console.WriteLine("尚未配置账号密码，请先运行: CampusNetAuth.exe setup");
             return 1;
         }
+        var resume = LogoutPause.Coordinate(false, 0);
+        if (!resume.Ok) { Console.WriteLine(resume.Error); return 1; }
         var client = new PortalClient(cfg);
         var force = args.Contains("--force", StringComparer.OrdinalIgnoreCase);
         if (!force)
@@ -190,14 +193,7 @@ internal static class Cli
         if (res.GetString("result") == "success")
         {
             Console.WriteLine("登录成功");
-            if (res.GetString("userIndex").Length > 0)
-            {
-                State.Update(new JsonObject
-                {
-                    ["userIndex"] = res.GetString("userIndex"),
-                    ["loginTime"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                }, "last_error");
-            }
+            UserConnection.RecordLogin(res);
             return 0;
         }
         var msg = res.GetString("message");
@@ -206,49 +202,14 @@ internal static class Cli
         return 2;
     }
 
-    private static int CmdLogout(JsonObject cfg)
+    private static int CmdLogout()
     {
-        var cred = CredentialStore.Load();
-        var client = new PortalClient(cfg);
-        var ui = State.Load().GetString("userIndex");
-        var ok = false;
-        if (ui.Length > 0)
-        {
-            var r = client.Logout(ui);
-            ok = r.GetString("result").ToLowerInvariant() == "success";
-        }
-        if (!ok)
-        {
-            var info = client.Interface("getOnlineUserInfo");
-            var sessionUi = info?.GetString("userIndex");
-            if (!string.IsNullOrEmpty(sessionUi))
-            {
-                var r = client.Logout(sessionUi);
-                ok = r.GetString("result").ToLowerInvariant() == "success";
-            }
-        }
-        if (!ok && !string.IsNullOrEmpty(cred))
-        {
-            var r = client.Logout(null, forceByCred: true,
-                username: cfg.GetString("username"), password: cred);
-            ok = r.GetString("result").ToLowerInvariant() == "success";
-        }
-        if (!ok)
-        {
-            Console.WriteLine("下线失败：门户未确认（可能已离线），详见日志");
-            return 2;
-        }
-        State.Mutate(s =>
-        {
-            s.Remove("userIndex");
-            s.Remove("loginTime");
-            s.Remove("last_error");
-        });
-        var pause = cfg.GetInt("logout_pause", 600);
+        var result = UserConnection.Logout();
+        if (!result.GetBool("ok")) { Console.WriteLine(result.GetString("error")); return 2; }
+        var pause = result.GetInt("pause");
         if (pause > 0)
         {
-            LogoutPause.Set(pause);
-            Console.WriteLine($"已下线，{Math.Max(1, pause / 60)} 分钟内不会自动重连（login 可提前恢复）");
+            Console.WriteLine($"已下线，{pause} 秒内不会自动重连（login 可提前恢复）");
         }
         else
         {
@@ -324,7 +285,8 @@ internal static class Cli
             Console.WriteLine("处于「手动下线」静默期，本次跳过；执行 login 可提前恢复");
             return 0;
         }
-        var cred = CredentialStore.Load();
+        var (latest, cred) = Config.ReadAccount();
+        cfg = latest;
         if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
         {
             Console.WriteLine("尚未配置账号密码");
@@ -345,6 +307,7 @@ internal static class Cli
         var res = client.Login(cfg.GetString("username"), cred, loginPage: loginPage);
         if (res.GetString("result") == "success")
         {
+            UserConnection.RecordLogin(res);
             Console.WriteLine("登录成功");
             return 0;
         }
@@ -543,7 +506,7 @@ internal static class Cli
         {
             "run" => RunService(),
             "status" => ShowServiceStatus(),
-            "install" => InstallService(),
+            "install" or "sync" => ConfigureService(sub),
             "uninstall" => UninstallService(),
             "restart" => RestartService(),
             "start" => StartService(),
@@ -596,14 +559,11 @@ internal static class Cli
         return (0, sb.ToString());
     }
 
-    private static (int Code, string Message) InstallService()
+    private static (int Code, string Message) ConfigureService(string verb)
     {
         ConsoleHost.Ensure();
-        var password = CredentialStore.Load();
-        if (string.IsNullOrEmpty(password))
-            return (2, "当前 Windows 账号还没有保存校园网密码：先打开界面登录一次再启用。");
         var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
-        var (ok, msg) = ServiceControl.Install(AppInfo.ExePath, password, sid);
+        var (ok, msg) = verb == "sync" ? ServiceControl.Sync(sid) : ServiceControl.Install(AppInfo.ExePath, sid);
         return (ok ? 0 : 1, msg);
     }
 
@@ -638,7 +598,7 @@ internal static class Cli
     private static (int Code, string Message) Usage()
     {
         ConsoleHost.Ensure();
-        return (2, "用法: service run | status | install | uninstall | restart | start | stop [--result <file>]");
+        return (2, "用法: service run | status | install | sync | uninstall | restart | start | stop [--result <file>]");
     }
 
     private static string? ValueAfter(string[] args, string name)

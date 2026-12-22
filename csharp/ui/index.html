@@ -615,7 +615,7 @@ input{font-family:inherit;font-size:inherit}
             <div class="field">
               <div class="label">密码</div>
               <input class="input" id="inPass" type="password"
-                     placeholder="留空表示不修改">
+                     placeholder="更换账号或门户时请重新输入">
             </div>
             <div class="btn-row" style="margin-top:20px">
               <button class="btn btn-primary" id="btnConnect">保存并连接</button>
@@ -698,7 +698,7 @@ input{font-family:inherit;font-size:inherit}
             <button class="btn btn-primary btn-lg" id="btnSvcInstall">启用开机即认证</button>
             <div class="svc-empty-hint">
               需要一次管理员授权（UAC）· 校园网密码会以机器级方式另存一份<br>
-              服务模式下不再管理系统代理，通知会在登录后补弹
+              服务不管理系统代理，打开界面时可收到本次开机的最近认证提醒
             </div>
             <div class="hint" id="svcOpHint" style="margin-top:10px;min-height:16px"></div>
           </div>
@@ -717,10 +717,11 @@ input{font-family:inherit;font-size:inherit}
                     <span class="card-title">系统服务</span>
                     <span class="comp-state" id="svcChip">—</span>
                   </div>
-                  <div class="card-sub">由 Windows 服务托管：登录前启动，退出登录不中断</div>
+                  <div class="card-sub">服务独立保存账号和检测参数</div>
                 </div>
                 <div class="btn-row">
                   <button class="btn btn-ghost" id="btnSvcStart" style="display:none">启动服务</button>
+                  <button class="btn btn-ghost" id="btnSvcSync">同步配置</button>
                   <button class="btn btn-ghost" id="btnSvcRestart">重启服务</button>
                   <button class="btn btn-danger" id="btnSvcUninstall">卸载服务</button>
                 </div>
@@ -728,8 +729,8 @@ input{font-family:inherit;font-size:inherit}
               <div class="stat-grid" style="margin-top:16px">
                 <div><div class="stat-label">服务状态</div>
                   <div class="stat-value" id="svcRun">—</div></div>
-                <div><div class="stat-label">运行时长</div>
-                  <div class="stat-value" id="svcUptime">—</div></div>
+                <div><div class="stat-label">服务版本</div>
+                  <div class="stat-value" id="svcVersion">—</div></div>
                 <div><div class="stat-label">最近认证</div>
                   <div class="stat-value" id="svcLastAuth">—</div></div>
                 <div><div class="stat-label">启动类型</div>
@@ -752,12 +753,11 @@ input{font-family:inherit;font-size:inherit}
         <!-- 未开放：红黑遮罩。开发人员设置里打开调试侧栏可临时解锁 -->
         <div class="svc-lock" id="svcLock" title="点击查看">
           <div class="svc-lock-card">
-            <div class="svc-lock-title">正在开发准备中</div>
+            <div class="svc-lock-title">开机认证未启用</div>
             <div class="svc-lock-sub">
-              开机认证需要 Windows 服务与机器级凭据，正在做最后的实机验证。<br>
-              本版本先把它藏起来，避免误开。
+              安装系统服务需要管理员授权和机器级凭据。
             </div>
-            <div class="svc-lock-badge">即将开放</div>
+            <div class="svc-lock-badge">开发人员设置</div>
           </div>
         </div>
         </div><!-- /svcStage -->
@@ -916,7 +916,7 @@ input{font-family:inherit;font-size:inherit}
               <div class="notify-item">
                 <div class="comp-info">
                   <div class="comp-name">开机服务认证</div>
-                  <div class="comp-sub">锁屏阶段由服务完成，「开机认证成功」</div>
+                  <div class="comp-sub">打开界面时提醒最近一次服务认证</div>
                 </div>
                 <div class="switch" id="swNotifyAuthOkService"></div>
               </div>
@@ -1186,6 +1186,17 @@ let toastTimer = null;
 // 最近一次 /api/status 的原始结果：按钮回调（如升级确认框）要用到其中的
 // 候选版本信息，而 load() 里是局部变量，故额外存一份。
 let lastSt = {};
+let loadSequence = 0, renderedSequence = 0;
+function discardOldPolls(){ renderedSequence = ++loadSequence; }
+function formDraft(ids){
+  const draft = {revision:0, saved:0};
+  for (const id of ids) $('#' + id).addEventListener('input', () => draft.revision++);
+  return draft;
+}
+const accountDraft = formDraft(['inHost','inUser','inPass']);
+const detectDraft = formDraft(['inInterval','inOffline','inRetry','inMax','inTimeout']);
+let passwordRevision = 0;
+$('#inPass').addEventListener('input', () => passwordRevision++);
 // 守护操作进行中：轮询刷新不要覆盖按钮的禁用/转圈状态
 let daemonBusy = false;
 // HTML 转义（事件/路径等外部文本进 innerHTML 前一律过一道）
@@ -1513,6 +1524,7 @@ document.addEventListener('keydown', (e) => {
 async function openUpdateDialog(upd){
   if (!upd || !upd.latest) return;
   const mask = $('#updateMask');
+  if (mask.dataset.busy === '1') return;
   $('#updateModalTitle').textContent = '发现新版本 v' + upd.latest;
   $('#updateModalVers').innerHTML = '当前 <b>v' + esc((lastSt && lastSt.app_version) || '')
     + '</b>　→　最新 <b>v' + esc(upd.latest) + '</b>';
@@ -1526,6 +1538,8 @@ async function openUpdateDialog(upd){
   setModalProgress({percent:0, phase:''});
   $('#updateNow').disabled = false;
   $('#updateLater').disabled = false;
+  $('#updateLater').textContent = '稍后';
+  $('#updMirrorOpen').disabled = false;
   $('#updateNow').textContent = '立即更新';
   mask.dataset.busy = '';
   // 摘要行常驻（固定高度），明细在弹窗内底部抽屉；线路入口只对安装版显示
@@ -1575,6 +1589,7 @@ function maybePromptUpdate(st){
 }
 async function startModalUpdate(upd){
   const mask = $('#updateMask');
+  if (mask.dataset.busy === '1') return;
   const mirror = updMirrorSel || 'github';
   closeMirrorSheet();
   mask.dataset.busy = '1';
@@ -1593,6 +1608,7 @@ async function startModalUpdate(upd){
   };
   const fail = (text) => {
     mask.dataset.busy = '';
+    $('#updMProgress').classList.remove('show');
     setStatus(text, false);
     $('#updateNow').disabled = false;
     $('#updateLater').disabled = false;
@@ -1604,21 +1620,27 @@ async function startModalUpdate(upd){
     const r = await post('/api/update/install?mirror=' + encodeURIComponent(mirror));
     if (!r.id) throw new Error('启动失败');
     const id = r.id;
+    let errors = 0;
     for (let i = 0; i < 1800; i++){
       await new Promise(res => setTimeout(res, 1000));
       let t;
-      try { t = await api('/api/task?id=' + id); }
+      try { t = await api('/api/task?id=' + id); errors = 0; }
       catch(e){
-        setStatus('更新已下载，正在重启应用…', true);
+        if (++errors < 3) continue;
+        fail('暂时无法确认更新状态，请稍后重试。');
         return;
       }
       if (t.progress) setModalProgress(t.progress);
       if (t.status !== 'running'){
-        if (t.status === 'done'){
-          setStatus((t.output && String(t.output).trim())
-            || '更新已下载，应用即将重启…', true);
+        if (['restarting','applied','no_update'].includes(t.status)){
+          mask.dataset.busy = '';
+          $('#updateLater').disabled = false;
+          $('#updateLater').textContent = '关闭';
+          $('#updateNow').textContent = t.status === 'restarting' ? '正在重启' : '已完成';
+          $('#updMProgress').classList.remove('show');
+          setStatus(t.output || (t.status === 'no_update' ? '无需更新' : '更新已提交'), true);
         } else {
-          fail('更新失败：' + ((t.output && String(t.output).trim()) || '未知错误'));
+          fail(t.status === 'error' ? '更新失败：' + (t.output || '未知错误') : '无法确认更新状态，请重试。');
         }
         return;
       }
@@ -1682,6 +1704,7 @@ document.querySelectorAll('.nav-item').forEach(btn => {
 let curService = 'default';
 $('#segService').querySelectorAll('button').forEach(b => {
   b.onclick = () => {
+    accountDraft.revision++;
     curService = b.dataset.v;
     $('#segService').querySelectorAll('button').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
@@ -1783,9 +1806,10 @@ const notifyKeys = {
 };
 function paintNotify(n){
   const src = Object.assign({}, notifyDefaults, n || {});
-  notifyState = src;
   for (const [id, key] of Object.entries(notifyKeys)){
     const el = $('#' + id);
+    if (el && el.classList.contains('pending')) continue;
+    notifyState[key] = src[key];
     if (el) el.classList.toggle('on', !!src[key]);
   }
 }
@@ -1795,12 +1819,11 @@ for (const [id, key] of Object.entries(notifyKeys)){
     if (!beginSwitch(el)) return;
     const prev = notifyState[key];
     const want = !prev;
-    const next = Object.assign({}, notifyState);
-    next[key] = want;
     try {
-      const r = await post('/api/config', {notify: next});
+      const r = await post('/api/config', {notify: {[key]: want}});
       if (r && r.ok){
-        notifyState = next;
+        discardOldPolls();
+        notifyState[key] = want;
         endSwitch(el, want);
         toast(want ? '已开启该类通知' : '已关闭该类通知');
         load();
@@ -1825,8 +1848,8 @@ let updateChannel = 'stable';
 function applyDevMode(on){
   devModeOn = !!on;
   $('#navDebug').style.display = devModeOn ? 'block' : 'none';
-  // 解锁：开发版构建、开了调试侧栏、或用户自己开了实验性开关
-  const unlocked = devModeOn || isDevBuild || expService;
+  const unlocked = svcStatus?.installed || svcStatus?.supported || lastSt.service_mode === 'on'
+    || isDevBuild || expService || !!svcStatus?.error;
   const page = $('#page-svc');
   if (page) page.classList.toggle('locked', !unlocked);
   const lock = $('#svcLock');
@@ -1834,23 +1857,7 @@ function applyDevMode(on){
 }
 function paintChannel(v){
   updateChannel = v === 'dev' ? 'dev' : 'stable';
-  $('#swExpService').onclick = async () => {
-  const el = $('#swExpService');
-  if (!beginSwitch(el)) return;
-  const want = !expService;
-  try {
-    const r = await post('/api/config', {experimental_service: want});
-    if (r && r.ok){
-      endSwitch(el, want);
-      expService = want;
-      applyDevMode(devModeOn);
-      toast(want ? '已启用实验性开机认证（点页签可安装服务）' : '已关闭实验性开机认证');
-      loadSvc();
-    } else { endSwitch(el, !want); toast('保存失败', 3200); }
-  } catch(e){ endSwitch(el, !want); toast('保存失败：' + e, 3200); }
-};
-
-document.querySelectorAll('#segChannel button').forEach(b => {
+  document.querySelectorAll('#segChannel button').forEach(b => {
     b.classList.toggle('on', b.dataset.v === updateChannel);
   });
   $('#devChannelSub').textContent = updateChannel === 'dev'
@@ -1871,7 +1878,7 @@ function openDevSettings(){
   $('#devMask').classList.add('show');
 }
 $('#btnDevSettings').onclick = openDevSettings;
-$('#svcLock').onclick = () => toast('开机认证正在开发准备中，敬请期待', 3600);
+$('#svcLock').onclick = openDevSettings;
 $('#devClose').onclick = () => $('#devMask').classList.remove('show');
 $('#devMask').onclick = e => { if (e.target === $('#devMask')) $('#devMask').classList.remove('show'); };
 
@@ -1948,9 +1955,10 @@ function renderMonitor(st){
   $('#monKeep').textContent = v('keepalive_ok');
 
   const evts = (st && st.events) || [];
-  const okEvt = evts.filter(e => e && e.type === 'login_ok').pop();
-  $('#monLast').textContent = okEvt && okEvt.t
-    ? fmtStamp(okEvt.t) + (st && st.auth_owner === 'service' ? ' · 开机认证' : '')
+  const okEvt = evts.filter(e => e && e.kind === 'login_ok').pop();
+  const lastAuth = st.auth_at || okEvt?.t;
+  $('#monLast').textContent = lastAuth
+    ? fmtStamp(lastAuth) + (st.auth_owner === 'service' ? ' · 系统服务' : '')
     : '—';
 
   const running = !!(st && st.daemon);
@@ -1963,21 +1971,22 @@ function renderMonitor(st){
 }
 
 /* ---------- 开机认证：未安装=一颗大按钮，已安装=仪表盘 ---------- */
-let svcMode = 'unknown';   // unknown | off | on | preview
-let svcLoadedAt = 0;
+let svcMode = 'unknown';
+let svcStatus = null, svcSequence = 0;
 async function loadSvc(){
-  // 首次进入、或距上次读取超过 4 秒，先给个中间态，别让用户盯着空白猜
-  if (!svcLoadedAt || Date.now() - svcLoadedAt > 4000) showSvc('loading');
+  const sequence = ++svcSequence;
+  if (!svcStatus) showSvc('loading');
   try {
     const r = await api('/api/service/status');
-    const installed = r && (r.installed === true || r.state === 'installed');
-    svcLoadedAt = Date.now();
-    showSvc(installed ? 'on' : 'off');
+    if (sequence !== svcSequence) return;
+    if (!r || r.ok === false || r.error) throw new Error(r?.error || '服务状态不可用');
+    svcStatus = r;
   } catch(e){
-    // 接口失败时不轻易判成"未安装"：沿用上次已知状态，避免服务明明在却显示启动按钮
-    svcLoadedAt = Date.now();
-    showSvc(lastSt && lastSt.service_mode === 'on' ? 'on' : 'off');
+    if (sequence !== svcSequence) return;
+    svcStatus = {error:String(e)};
   }
+  applyDevMode(devModeOn);
+  showSvc(svcStatus.error ? 'error' : svcStatus.installed ? 'on' : 'off');
 }
 function showSvc(mode){
   const stage = $('#svcStage');
@@ -2002,21 +2011,20 @@ function showSvc(mode){
     $('#svcEmpty').style.display = mode === 'off' ? 'flex' : 'none';
     $('#svcHazard').style.display = mode === 'off' ? 'flex' : 'none';
     $('#svcDash').style.display = mode === 'off' ? 'none' : 'block';
-    $('#svcPreviewBar').style.display = mode === 'preview' ? 'flex' : 'none';
-
-    // 预览态没有真实服务：重启/卸载按钮禁用，避免点了没反应
-    const preview = mode === 'preview';
-    const running = !!(lastSt && lastSt.daemon);
-    $('#btnSvcStart').style.display = (!preview && !running) ? 'inline-flex' : 'none';
-    $('#btnSvcStart').disabled = preview;
-    $('#btnSvcRestart').disabled = preview;
-    $('#btnSvcUninstall').disabled = preview;
-    $('#btnSvcRestart').title = preview ? '服务组件尚未安装' : '';
-    $('#btnSvcUninstall').title = preview ? '服务组件尚未安装' : '';
+    $('#svcPreviewBar').style.display = mode === 'error' ? 'flex' : 'none';
+    $('#svcPreviewBar').textContent = svcStatus?.error || '';
+    const pending = [2,3].includes(svcStatus?.scm_state);
+    $('#btnSvcInstall').disabled = !svcStatus?.supported || !!$('#btnSvcInstall').dataset._t;
+    $('#btnSvcStart').style.display = mode === 'on' && !svcStatus.running && !pending ? 'inline-flex' : 'none';
+    for (const id of ['btnSvcStart','btnSvcSync','btnSvcRestart','btnSvcUninstall']){
+      const el = $('#' + id);
+      el.disabled = mode !== 'on' || pending || !!el.dataset._t || (id === 'btnSvcStart' && svcStatus.start_type === 'disabled');
+    }
     if (mode !== 'off') fillSvc(lastSt);
     if (stage) stage.classList.remove('is-fading');
   };
 
+  if (mode === svcMode){ showSvc._token = (showSvc._token || 0) + 1; render(); return; }
   if (stage) stage.classList.add('is-fading');
   // 先淡出 120ms 再换内容，避免"旧值→新值"闪一下；连续调用只认最后一次
   const token = (showSvc._token = (showSvc._token || 0) + 1);
@@ -2024,27 +2032,27 @@ function showSvc(mode){
 }
 
 function fillSvc(st){
-  const running = !!(st && st.daemon);
-  const byService = !!(st && st.source === 'service');
+  const svc = svcStatus || {};
+  const running = !!svc.running;
+  const byService = running && st?.source === 'service' && svc.pid === st.daemon_pid;
+  const label = svc.error ? '状态未知' : ({2:'启动中',3:'停止中'}[svc.scm_state] || (running ? '运行中' : '已停止'));
   const chip = $('#svcChip');
-  chip.textContent = svcMode === 'preview' ? '未安装 · 预览'
-    : (running ? (byService ? '运行中 · 服务托管' : '运行中') : '已停止');
-  chip.className = 'comp-state '
-    + (svcMode === 'preview' ? 'warn' : (running ? 'ok' : 'warn'));
-  $('#svcRun').textContent = svcMode === 'preview' ? '—' : (running ? '运行中' : '已停止');
+  chip.textContent = byService ? '运行中 · 服务托管' : label;
+  chip.className = 'comp-state ' + (running ? 'ok' : 'warn');
+  $('#svcRun').textContent = label;
   $('#svcRun').className = 'stat-value ' + (running ? 'ok' : 'warn');
-  $('#svcStartType').textContent = svcMode === 'preview' ? '—' : '自动';
-  $('#svcPid').textContent = (st && st.daemon_pid) ? st.daemon_pid : '—';
-  // 最近认证来自服务进程写的 auth_at（服务态下用户态 state 是空的）
-  $('#svcLastAuth').textContent = (st && st.auth_at)
-    ? fmtStamp(st.auth_at) + (st.auth_owner === 'service' ? ' · 开机认证' : ' · 登录后')
-    : '—';
-  const evts = ((st && st.events) || []).slice(-4).reverse();
+  $('#svcStartType').textContent = ({auto:'自动',manual:'手动',disabled:'已禁用'})[svc.start_type] || '未知';
+  $('#svcPid').textContent = svc.pid || '—';
+  $('#svcVersion').textContent = svc.version || '—';
+  $('#svcDataDir').textContent = svc.data_dir || '—';
+  $('#svcDataDir').title = svc.data_dir || '';
+  $('#svcLastAuth').textContent = byService && st.auth_at ? fmtStamp(st.auth_at) : '—';
+  const evts = (byService ? st.events || [] : []).slice(-4).reverse();
   const box = $('#svcEvents');
   if (!evts.length){ box.innerHTML = '<div class="hint">暂无事件</div>'; return; }
   box.innerHTML = evts.map(e =>
     '<div class="svc-ev"><span class="svc-ev-t">' + esc(fmtStamp(e.t || '')) +
-    '</span><span class="svc-ev-d">' + esc(e.msg || e.type || '') + '</span></div>').join('');
+    '</span><span class="svc-ev-d">' + esc(e.msg || e.kind || '') + '</span></div>').join('');
 }
 
 async function runSvcOp(verb, btn){
@@ -2095,7 +2103,7 @@ $('#btnSvcInstall').onclick = () => {
       + '<div style="margin-top:8px"><b style="color:#c26a00">凭据</b>：校园网密码会另存为'
       + '机器级 DPAPI 凭据（文件仅 SYSTEM/管理员可读）；卸载时一并删除。</div>'
       + '<div style="margin-top:8px"><b style="color:#c26a00">能力变化</b>：服务模式下不再管理系统代理；'
-      + '通知会在你解锁后补弹。</div>'
+      + '打开界面时，可收到本次开机最近一次服务认证成功提醒。</div>'
       + '<div style="margin-top:8px"><b style="color:#c26a00">账号范围</b>：服务只认当前 Windows 账号；'
       + '其他账号需管理员卸载后自行配置。</div>'
       + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:16px">'
@@ -2111,12 +2119,24 @@ $('#btnSvcUninstall').onclick = () => {
     title: '卸载系统服务？',
     okText: '卸载',
     html: '<div>卸载后不再在登录前认证，改回「登录后自动启动」。'
-      + '机器级保存的密码与会一并清除。</div>',
+      + '机器级保存的密码会一并清除。</div>',
     onOk: () => runSvcOp('uninstall', null),
   });
 };
 
 $('#btnSvcRestart').onclick = () => runSvcOp('restart', $('#btnSvcRestart'));
+$('#btnSvcSync').onclick = () => {
+  if (accountDraft.revision !== accountDraft.saved || detectDraft.revision !== detectDraft.saved){
+    toast('账号或检测参数还有未保存的修改，请先保存。');
+    return;
+  }
+  confirmDialog({
+    title: '将当前用户配置同步到系统服务？', okText: '授权并同步',
+    html: '管理员授权后，服务将使用当前用户已保存的账号、密码、门户和检测参数。'
+      + '机器级加密凭据会被替换，服务将重新启动。',
+    onOk: () => runSvcOp('sync', $('#btnSvcSync')),
+  });
+};
 
 $('#btnSvcStart').onclick = async () => {
   const btn = $('#btnSvcStart');
@@ -2155,17 +2175,19 @@ $('#btnProxyRestore').onclick = async () => {
 
 /* ---------- 状态刷新 ---------- */
 async function load(){
+  const sequence = ++loadSequence;
   let st;
   try { st = await api('/api/status'); }
-  catch(e){ $('#stateText').textContent = '服务未响应'; return; }
+  catch(e){ if (sequence > renderedSequence) $('#stateText').textContent = '服务未响应'; return; }
+  if (sequence <= renderedSequence) return;
+  renderedSequence = sequence;
   lastSt = st;
 
   // 服务可能在页面停留期间被拉起/停止（例如更新后自愈、后台启动）：
   // 停在"开机认证"页时按真实状态纠正，别让页面继续显示"未安装"
   try {
     const onSvcPage = document.querySelector('.nav-item.active')?.dataset.page === 'svc';
-    const wantOn = st.service_mode === 'on';
-    if (onSvcPage && ((wantOn && svcMode === 'off') || (!wantOn && svcMode === 'on'))) loadSvc();
+    if (onSvcPage) loadSvc();
   } catch(e){}
 
   isDevBuild = String(st.app_version || '').includes('-');
@@ -2218,13 +2240,13 @@ async function load(){
     : (px.active ? '关闭前会自动备份原设置' : '');
 
   /* ---- 通知开关：等后台结果时不要被轮询覆盖中间态 ---- */
-  if (!$('#swNotifyEnabled').classList.contains('pending')) paintNotify(st.cfg && st.cfg.notify);
+  paintNotify(st.cfg && st.cfg.notify);
 
   const stD = $('#stDaemon');
   stD.textContent = st.daemon ? '运行中' : '已停止';
   stD.className = 'stat-value ' + (st.daemon ? 'ok' : '');
   renderMonitor(st);
-  if (svcMode === 'on' || svcMode === 'preview') fillSvc(st);
+  if (svcMode === 'on') fillSvc(st);
   const ds = $('#daemonState');
   ds.textContent = st.daemon
     ? ('● 运行中 (PID ' + st.daemon_pid + ')'
@@ -2244,7 +2266,9 @@ async function load(){
 
   // 一体化服务状态（自启 + 守护都来自同一个 exe，没有"组件"概念）
   const svcEl = $('#serviceState');
-  if (st.autostart && st.daemon){
+  if (st.source === 'service'){
+    svcEl.textContent = '服务托管'; svcEl.className = 'comp-state ok';
+  } else if (st.autostart && st.daemon){
     svcEl.textContent = '运行中'; svcEl.className = 'comp-state ok';
   } else if (st.autostart){
     svcEl.textContent = '自启已开'; svcEl.className = 'comp-state warn';
@@ -2305,10 +2329,10 @@ async function load(){
   // 操作进行中时保留转圈/禁用状态，别被轮询覆盖
   if (!daemonBusy){
     $('#btnDStart').disabled = !!st.daemon;
-    $('#btnDStop').disabled = !st.daemon;
-    $('#btnDRestart').disabled = !st.daemon;
+    $('#btnDStop').disabled = !st.daemon || st.service_running;
+    $('#btnDRestart').disabled = !st.daemon || st.service_running;
   }
-  $('#daemonCompHint').textContent = st.daemon
+  $('#daemonCompHint').textContent = st.service_running ? '当前由开机认证服务托管' : st.daemon
     ? '守护以同一个 exe 在后台运行（开机自启也直接指向它）'
     : '守护未运行：点「启动守护」即可，无需安装组件';
 
@@ -2328,7 +2352,7 @@ async function load(){
   // 守护版本陈旧：换 exe 后老守护仍跑旧代码（新功能不生效）。界面启动时
   // 已尝试自动重启，这里兜底展示 + 提供一键"重启守护以生效"。
   const dsEl = $('#daemonStaleWarn');
-  if (st.daemon && st.daemon_stale) {
+  if (st.daemon && !st.service_running && st.daemon_stale) {
     $('#daemonStaleText').textContent = '后台守护仍是旧版本'
       + (st.daemon_version ? ' v' + st.daemon_version : '')
       + '（当前 v' + (st.app_version || '') + '），新功能尚未生效';
@@ -2358,7 +2382,7 @@ async function load(){
   // 守护最近一次致命登录失败（last_error，成功后自动清除）
   const leEl = $('#loginErrWarn');
   // 已认证时不再展示历史登录失败（守护会在恢复在线时清掉状态，这里做一层兜底）
-  if (st.last_error && st.last_error.msg && !st.info) {
+  if (st.last_error && st.last_error.msg && online !== true) {
     leEl.textContent = '⚠ 守护登录失败：' + st.last_error.msg
       + (st.last_error.t ? '（' + fmtClock(st.last_error.t) + '）' : '')
       + '　｜　' + diagText(st);
@@ -2370,7 +2394,7 @@ async function load(){
   const evtEl = $('#evtBar');
   // 已认证时过滤掉历史的失败/验证码事件，避免看起来像当前仍有问题
   const evts = (st.events || []).filter(e =>
-    !(st.info && (e.kind === 'login_fail' || e.kind === 'blocked')));
+    !(online === true && (e.kind === 'login_fail' || e.kind === 'blocked')));
   if (evts.length){
     const EVT_CLS = {lost:'err', restored:'ok', offline:'warn',
                      login_ok:'ok', login_fail:'err', kickout:'warn',
@@ -2412,20 +2436,25 @@ async function load(){
                      && !deployBannerDone;
   $('#deployBanner').style.display = showBanner ? 'flex' : 'none';
 
-  // 表单回填
-  $('#inHost').value = st.host || '';
-  $('#inUser').value = st.username || '';
-  setService(st.service);
-  const c = st.cfg || {};
-  $('#inInterval').value = c.interval || '';
-  $('#inOffline').value = c.offline_interval || '';
-  $('#inRetry').value = c.retry_interval || '';
-  $('#inMax').value = c.max_interval || '';
-  $('#inTimeout').value = c.timeout || '';
+  // 同一表单的草稿整体保留，切换焦点、异步保存或慢轮询都不能混入旧字段。
+  if (accountDraft.revision === accountDraft.saved){
+    $('#inHost').value = st.host || '';
+    $('#inUser').value = st.username || '';
+    setService(st.service);
+  }
+  if (detectDraft.revision === detectDraft.saved){
+    const c = st.cfg || {};
+    $('#inInterval').value = c.interval || '';
+    $('#inOffline').value = c.offline_interval || '';
+    $('#inRetry').value = c.retry_interval || '';
+    $('#inMax').value = c.max_interval || '';
+    $('#inTimeout').value = c.timeout || '';
+  }
 
   // 日志
   try{
     const lg = await api('/api/log?n=200');
+    if (sequence !== renderedSequence) return;
     const box = $('#logBox');
     box.textContent = lg.text || '（暂无日志）';
     box.scrollTop = box.scrollHeight;
@@ -2512,7 +2541,8 @@ async function runUpdateInstall(btn){
       try { t = await api('/api/task?id=' + id); }
       catch(e){
         showUpdateProgress(false);
-        toast('更新已下载，正在重启应用…', 6000);
+        busy(false, btn);
+        toast('暂时无法确认更新状态，请稍后重试。', 6000);
         return;
       }
       if (t.progress){
@@ -2522,9 +2552,9 @@ async function runUpdateInstall(btn){
       if (t.status !== 'running'){
         showUpdateProgress(false);
         busy(false, btn);
-        if (t.status === 'done'){
+        if (['restarting','applied','no_update'].includes(t.status)){
           outputDialog('下载并升级 · 完成',
-            (t.output && String(t.output).trim()) || '更新已下载，应用即将重启');
+            (t.output && String(t.output).trim()) || '更新任务已结束');
         } else {
           toast('更新失败：' + ((t.output && String(t.output).trim()) || '未知错误'), 6000);
         }
@@ -2565,6 +2595,7 @@ $('#btnConnect').onclick = async () => {
   const btn = $('#btnConnect');
   if (btn.disabled) return;
   busy(true, btn, '正在连接…');
+  const submitted = accountDraft.revision, submittedPassword = passwordRevision;
   try{
     const r = await post('/api/connect', {
       host: $('#inHost').value,
@@ -2572,15 +2603,23 @@ $('#btnConnect').onclick = async () => {
       password: $('#inPass').value,
       service: curService
     });
-    if (r.ok) toast(r.result === 'already_online' ? '当前已在线，无需重复认证' : '认证成功 ✓');
-    else toast('认证失败：' + (r.error || '未知错误')
+    if (r.ok || r.saved){
+      discardOldPolls();
+      accountDraft.saved = submitted;
+      if (passwordRevision === submittedPassword) $('#inPass').value = '';
+    }
+    if (r.ok){
+      const result = r.result === 'already_online' ? '当前已在线，无需重复认证' : '认证成功';
+      toast(result + (r.service_installed ? '。仅保存到当前用户，服务需在「开机认证」中同步配置。' : ''), 5000);
+    }
+    else toast((r.saved ? (r.service_installed ? '用户配置已保存，服务尚未同步。' : '用户配置已保存。') : '')
+      + '连接失败：' + (r.error || '未知错误')
       + (r.hint ? '（' + r.hint + '）' : '')
       + '　｜　' + diagText(lastSt || {}), 6000);
   }catch(e){
     toast('认证失败：' + e, 6000);
   }finally{
     busy(false, btn);
-    $('#inPass').value = '';
     await load();
   }
 };
@@ -2743,7 +2782,7 @@ $('#btnPurge').onclick = () => confirmDialog({
       + '停止后台守护 → 删除开机自启项 → 删除程序文件与快捷方式。<br><br>'
       + '配置、日志与凭据保存在 <b>%APPDATA%\\CampusNetAuth</b>，默认<b>不会</b>删除；'
       + '如需彻底清理请卸载后手动删除该目录。<br>'
-      + '确认后请在弹出的卸载窗口里再次确认。'
+      + '如已安装系统服务，请先在「开机认证」中卸载服务。确认后将静默卸载，不再二次确认。'
     : '将打开 <b>CampusNetAuthUninstall.exe</b>：<br>'
       + '停止后台守护 → 删除开机自启项 → 清空本目录的程序文件、日志与缓存。<br><br>'
       + '它<b>只删本程序自己的文件</b>（目录里你自己的文件会保留，目录也会保留）。<br>'
@@ -2765,6 +2804,7 @@ $('#btnSaveAuto').onclick = async () => {
   const btn = $('#btnSaveAuto');
   if (btn.disabled) return;
   busy(true, btn, '保存中…');
+  const submitted = detectDraft.revision;
   try{
     const r = await post('/api/config', {
       interval: $('#inInterval').value,
@@ -2773,8 +2813,12 @@ $('#btnSaveAuto').onclick = async () => {
       max_interval: $('#inMax').value,
       timeout: $('#inTimeout').value
     });
-    if (r && r.ok === false) toast((r && r.error) || '保存失败', 3200);
-    else toast('设置已保存');
+    if (!r || !r.ok) toast((r && r.error) || '保存失败', 3200);
+    else {
+      discardOldPolls();
+      detectDraft.saved = submitted;
+      toast(r.service_installed ? '用户设置已保存，服务需在「开机认证」中同步配置。' : '设置已保存', 4600);
+    }
   }catch(e){
     toast('保存失败：' + e, 3200);
   }finally{

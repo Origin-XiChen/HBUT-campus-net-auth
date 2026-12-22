@@ -106,8 +106,11 @@ public static class Autostart
         }
     }
 
+    internal static Func<string?>? ReadOverride { get; set; }
+
     public static string? ReadValue()
     {
+        if (ReadOverride != null) return ReadOverride();
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(AppInfo.RunKeyPath);

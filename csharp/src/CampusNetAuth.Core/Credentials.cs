@@ -42,7 +42,9 @@ public static class CredentialStore
         }
     }
 
-    public static bool Save(string password)
+    public static bool Save(string password) => SaveAt(AppInfo.CredPath, password);
+
+    internal static bool SaveAt(string path, string password)
     {
         try
         {
@@ -51,7 +53,7 @@ public static class CredentialStore
             var payload = new byte[DpapiMagic.Length + enc.Length];
             Buffer.BlockCopy(DpapiMagic, 0, payload, 0, DpapiMagic.Length);
             Buffer.BlockCopy(enc, 0, payload, DpapiMagic.Length, enc.Length);
-            File.WriteAllBytes(AppInfo.CredPath, payload);
+            File.WriteAllBytes(path, payload);
             return true;
         }
         catch (Exception e)

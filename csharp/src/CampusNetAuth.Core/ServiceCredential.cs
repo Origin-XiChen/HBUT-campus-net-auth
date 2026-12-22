@@ -27,17 +27,10 @@ public static class ServiceCredential
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CampusNetAuth.Service.v1");
 
     /// <summary>服务凭据固定放 ProgramData：提权进程在用户态运行，不能落到用户的 %APPDATA% 里。</summary>
-    public static string FallbackPath => Path.Combine(ServiceDir, "svc-cred.bin");
-
-    /// <summary>测试可把服务数据目录指到自己的临时目录（生产不设这个变量）。</summary>
-    private static string ServiceDir
-    {
-        get
-        {
-            var env = Environment.GetEnvironmentVariable("CNA_SVC_DIR");
-            return string.IsNullOrWhiteSpace(env) ? AppInfo.ServiceDataDir : Path.GetFullPath(env);
-        }
-    }
+    public static string FallbackPath => Path.Combine(AppInfo.ServiceDataDir, "svc-cred.bin");
+    internal static Func<string, bool>? RestrictOverride { get; set; }
+    public static bool HasFiles => Paths().Any(File.Exists);
+    private static string[] Paths() => [FallbackPath, FallbackPath + ".new", FallbackPath + ".bak"];
 
     public static ServiceCredentialKind Kind
     {
@@ -56,17 +49,19 @@ public static class ServiceCredential
         }
     }
 
-    public static bool Save(string password)
+    internal static bool SaveAt(string path, string password)
     {
         if (string.IsNullOrEmpty(password)) return false;
         try
         {
-            Directory.CreateDirectory(ServiceDir);
+            Directory.CreateDirectory(AppInfo.ServiceDataDir);
+            // 先收紧空文件，再写机器密文。临时文件与最终文件在同一目录，改名保留 ACL。
+            File.Delete(path);
+            using (File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            if (!(RestrictOverride ?? TightenFileAcl)(path)) return false;
             var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(password), Entropy,
                 DataProtectionScope.LocalMachine);
-            File.WriteAllBytes(FallbackPath, blob);
-            TightenFileAcl(FallbackPath);
-            Log.Info("服务凭据已写入机器级 DPAPI（文件已收紧到 SYSTEM/Administrators）");
+            File.WriteAllBytes(path, blob);
             return true;
         }
         catch (Exception e)
@@ -96,12 +91,10 @@ public static class ServiceCredential
     {
         try
         {
-            if (!File.Exists(FallbackPath)) return true;
-            File.Delete(FallbackPath);
-            // 文件被占用/删除被拦截时，至少把内容清空——契约是"删掉之后读不出密码"
-            if (File.Exists(FallbackPath)) File.WriteAllBytes(FallbackPath, Array.Empty<byte>());
-            return true;
+            foreach (var path in Paths()) File.Delete(path);
+            return !HasFiles;
         }
+        catch (DirectoryNotFoundException) { return true; }
         catch (Exception e)
         {
             Log.Warn("删除服务凭据失败：{0}", e.Message);
@@ -110,18 +103,14 @@ public static class ServiceCredential
     }
 
     /// <summary>把单个文件收紧到 SYSTEM/Administrators，去掉继承。</summary>
-    private static void TightenFileAcl(string path)
+    private static bool TightenFileAcl(string path)
     {
         // 只有提权进程才动 ACL：普通用户改 DACL 会把自己锁在外面，
         // 而这条路径本来就只应在安装时发生
-        if (!ServiceControl.IsElevated)
-        {
-            Log.Debug("非提权进程，跳过凭据文件 ACL 收紧");
-            return;
-        }
+        if (!ServiceControl.IsElevated) return false;
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("icacls")
+            var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "icacls.exe"))
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -130,15 +119,16 @@ public static class ServiceCredential
             foreach (var a in new[]
                      {
                          path, "/inheritance:r",
-                         "/grant:r", "SYSTEM:F", "Administrators:F",
+                         "/grant:r", "*S-1-5-18:F", "*S-1-5-32-544:F",
                      })
                 psi.ArgumentList.Add(a);
             using var p = System.Diagnostics.Process.Start(psi);
-            p?.WaitForExit(5000);
+            return p != null && p.WaitForExit(5000) && p.ExitCode == 0;
         }
         catch (Exception e)
         {
             Log.Warn("收紧凭据文件权限失败：{0}", e.Message);
+            return false;
         }
     }
 }

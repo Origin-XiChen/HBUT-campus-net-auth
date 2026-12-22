@@ -82,7 +82,7 @@ public static class AppInfo
         Environment.GetEnvironmentVariable("CNA_SERVICE") == "1";
 
     /// <summary>服务态的数据目录：普通用户只读（写入只由 SYSTEM 服务做）。</summary>
-    public static string ServiceDataDir { get; } = Path.Combine(
+    public static string ServiceDataDir { get; internal set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "CampusNetAuth");
 

@@ -41,6 +41,35 @@ public static class EventLog
 /// <summary>手动下线静默期：state.json 的 logout_pause_until（跨进程生效）。</summary>
 public static class LogoutPause
 {
+    internal static bool WriteUntil(long until)
+    {
+        if (until == 0) Clear();
+        else State.Update(new JsonObject { [AppInfo.LogoutPauseKey] = until });
+        return State.Load().GetInt64(AppInfo.LogoutPauseKey) == until;
+    }
+
+    // 服务与用户的 state.json 分离。只镜像服务确认的截止时间，不跨目录改写服务状态。
+    public static (bool Ok, string Error) Coordinate(bool pause, int seconds,
+        Func<bool, bool>? send = null, Func<int, JsonObject?>? snapshot = null)
+    {
+        var svc = ServiceControl.Query();
+        if (svc.Error != null) return (false, svc.Error);
+        var until = pause && seconds > 0 ? Utils.Now() + seconds : 0;
+        if (svc.Installed && svc.State != ServiceControl.ServiceStateStopped)
+        {
+            if (!svc.Running || !(send ?? ServiceControl.SetReconnectPause)(pause))
+                return (false, "无法通知开机认证服务，请检查服务状态");
+            var reply = (snapshot ?? Daemon.ServiceSnapshot)(svc.Pid);
+            var servicePause = reply?.GetInt("logout_pause", -1) ?? -1;
+            var confirmed = reply?.GetInt64(AppInfo.LogoutPauseKey, -1) ?? -1;
+            if (servicePause < 0 || confirmed < 0 || (pause && servicePause > 0
+                    ? confirmed <= Utils.Now() : confirmed != 0))
+                return (false, "开机认证服务未确认静默状态，请检查服务版本和运行状态");
+            until = confirmed;
+        }
+        return WriteUntil(until) ? (true, "") : (false, "无法保存用户静默状态");
+    }
+
     public static long Left()
     {
         try

@@ -104,10 +104,8 @@ internal static class VelopackUpdater
     {
         try
         {
-            var cfg = Config.Load();
-            if (cfg.GetString("update_mirror") == mirrorId) return;
-            cfg["update_mirror"] = mirrorId;
-            Config.Save(cfg);
+            if (Config.Load().GetString("update_mirror") == mirrorId) return;
+            if (!Config.Edit(cfg => cfg["update_mirror"] = mirrorId)) Log.Warn("未能保存更新线路偏好");
         }
         catch (Exception e)
         {
@@ -284,21 +282,23 @@ internal static class VelopackUpdater
     }
 
     /// <summary>下载并应用更新（会重启应用；调用方应在后台任务里跑）。</summary>
-    public static string DownloadAndApply(string? mirrorId = null)
+    public static (string Status, string Output) DownloadAndApply(string? mirrorId = null)
     {
-        if (!AppInfo.IsInstalled) return "开发态不支持内置更新";
+        if (!AppInfo.IsInstalled) return ("error", "开发态不支持内置更新");
         // UI 弹窗被误关后可能重复点「下载」，同一进程只允许一个 Velopack 操作
         if (Interlocked.CompareExchange(ref _applying, 1, 0) != 0)
-            return "更新已在进行中，请稍候…";
+            return ("error", "更新已在进行中，请稍候…");
         try
         {
             var mirror = UpdateMirrors.Find(mirrorId);
             if (mirror != null) SaveMirrorChoice(mirror.Id);
+            var restoreService = false;
+            SetProgress(0, 0, 0, 0, "检查更新");
             try
             {
                 var mgr = Manager(mirror?.Id);
                 var update = mgr.CheckForUpdatesAsync().GetAwaiter().GetResult();
-                if (update == null) return "已是最新版本";
+                if (update == null) return ("no_update", "已是最新版本");
                 var (total, phase, delta) = ExpectedDownload(update);
                 var fullSize = update.TargetFullRelease.Size;
                 var switched = false;
@@ -343,35 +343,32 @@ internal static class VelopackUpdater
                 SetProgress(100, total, total, speed, "校验安装");
                 // 服务正锁着 current\ 下的 exe/dll：不停掉它，Velopack 替换文件会失败，
                 // 表现就是更新器弹窗报错、版本没变、下次又提示更新。
-                // 判据用"服务真的在跑"，不能只看 config 的 service_mode：
-                // 两者可能不同步（比如服务还装着但标记被写成 off），那样更新又会被锁住
-                if (ServiceControl.IsInstalled() && ServiceControl.IsRunning())
-                {
-                    var (stopped, stopMsg) = ServiceControl.StopService(25);
-                    Log.Info("更新前停止服务：{0}", stopMsg);
-                    if (!stopped)
-                    {
-                        SetProgress(0, 0, 0, 0, "失败");
-                        return "更新失败：请先在「开机认证」页停止服务再重试（" + stopMsg + "）";
-                    }
-                }
+                var service = ServiceControl.Query();
+                if (service.Error != null) throw new InvalidOperationException(service.Error);
+                var (stopped, stopMsg) = ServiceControl.StopService(25);
+                Log.Info("更新前停止服务：{0}", stopMsg);
+                if (!stopped) throw new InvalidOperationException(stopMsg);
+                restoreService = service.Running;
                 Log.Info("更新包已下载，准备重启应用：v{0}", update.TargetFullRelease.Version);
-                SetProgress(100, total, total, speed, "正在重启");
+                SetProgress(100, total, total, speed, "正在交给更新器");
                 // ApplyUpdatesAndRestart 默认不带 --silent，Update.exe 会弹原生进度窗口；
                 // 这里显式静默，应用仍需自行退出，更新器会在进程退出后接管。
                 mgr.WaitExitThenApplyUpdates(update.TargetFullRelease, silent: true, restart: true,
                     restartArgs: Array.Empty<string>());
+                restoreService = false;
                 // WebView2 的消息泵可能让 Environment.Exit 挂住；更新器只等 60 秒，
                 // 挂住就会弹"正在安装更新/确定"。直接自杀，进程一定退出。
                 try { Process.GetCurrentProcess().Kill(); }
                 catch { Environment.Exit(0); }
-                return "更新已下载，正在重启应用";
+                return ("restarting", "更新已交给更新器，正在重启应用");
             }
             catch (Exception e)
             {
                 Log.Error("Velopack 更新失败: {0}", e.Message);
                 SetProgress(0, 0, 0, 0, "失败");
-                return "更新失败：" + e.Message;
+                var message = e.Message;
+                if (restoreService && !ServiceControl.StartService().Ok) message += "；未能恢复开机认证服务";
+                return ("error", message);
             }
         }
         finally

@@ -23,8 +23,11 @@ public static class ProxyGuard
     public sealed record ProxyState(
         bool Enabled, string Server, string Pac, bool PacWpad, bool Active, string Detail);
 
+    internal static Func<ProxyState>? StateOverride { get; set; }
+
     public static ProxyState GetState()
     {
+        if (StateOverride != null) return StateOverride();
         var pe = ReadDword("ProxyEnable");
         var ps = ReadString("ProxyServer");
         var pac = ReadString("AutoConfigURL");

@@ -6,7 +6,9 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>CampusNetAuth</RootNamespace>
-    <Version>1.0.1</Version>
+    <!-- 普通构建跟随主程序；打包时仍由全局 -p:Version 覆盖。 -->
+    <_AppProject>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../CampusNetAuth.App/CampusNetAuth.App.csproj'))</_AppProject>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match('$(_AppProject)', '&lt;Version&gt;([^&lt;]+)&lt;/Version&gt;').Groups[1].Value)</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 

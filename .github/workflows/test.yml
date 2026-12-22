@@ -17,6 +17,8 @@ jobs:
           node-version: "22"
       - name: UI static check (csharp/ui/index.html)
         run: node tools/check-ui.mjs
+      - name: UI behavior tests (offline)
+        run: node --test tools/ui-behavior.test.mjs
       - name: Privacy guard (tracked files only)
         run: node tools/privacy-guard.mjs
       - name: Privacy guard self-tests

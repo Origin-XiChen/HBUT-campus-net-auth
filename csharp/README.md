@@ -34,12 +34,12 @@ dotnet run --project tests/CampusNetAuth.Tests -- --notify   # 手动探针：�
 ```
 
 自检是零依赖控制台（不走 vstest）：沙箱里 `dotnet test` 的 testhost 会因
-`OpenProcess` 拒绝访问而启动失败。当前 **76 项**：7 组 RSA 黄金向量（与 Python 版逐字节
+`OpenProcess` 拒绝访问而启动失败。当前 **107 项**：7 组 RSA 黄金向量（与 Python 版逐字节
 一致）、反转/编码、版本比较、配置归一、登录页判定、input 解析，以及 2026-12-06 补的
 更新校验（URL 白名单/大小/SHA256/PE）、API token+Host 鉴权、门户发现与公钥 pinning、
 代理守卫决策、守护 `VER` 回执解析、按 pid 强杀的归属校验（含真子进程）、退避公式与
 可打断等待、守护主循环端到端（含残留会话自愈）。门户类用例用 `FakePortal`
-（127.0.0.1 假门户）离线跑，守护级用例用随机端口 + 独立数据目录。
+（127.0.0.1 假门户）离线跑，守护级用例用随机端口和独立数据目录。服务查询、文件权限和注册表读取使用模拟结果，不会安装、启停或卸载真实服务。
 
 发布打包用 `build_installer.ps1`（见 AGENTS.md §6）：默认自动下载上一版完整包生成
 delta；网络受限时可传 `-Baseline <上一版 full.nupkg>` 跳过下载（例如已安装目录
@@ -55,6 +55,7 @@ node tools/check-ui.mjs
 
 ```bash
 node tools/check-ui.mjs                    # 前端静态校验
+node --test tools/ui-behavior.test.mjs      # 轮询、草稿、并发保存、服务页和更新任务
 node tools/privacy-guard.mjs               # 隐私守卫：扫描 tracked 文件
 node --test tools/privacy-guard.test.mjs   # 守卫自身的测试
 ```
@@ -80,7 +81,7 @@ stop / proxy / update / upgrade / install / uninstall / log / test`。
   系统通知（AUMID + Shell_NotifyIcon，守护进程也能弹）、安装版卸载接管
   （`Update.exe --uninstall`）、自启命令自愈 + 卸载时移除自启、
   旧版目录自动迁移清理（导入数据 → 停旧守护 → 整目录移入回收站 → 失败重试）
-- 里程碑 5（已完成）：与 Python 版行为对拍、关键用例移植（当前 C# 自检 74 项）；
+- 里程碑 5（已完成）：与 Python 版行为对拍、关键用例移植（当时 C# 自检 74 项）；
   Python 0.6.4 主线已归档到 `archive/python-0.6.4` 标签并从 `main` 移除
 
 ## 图标（代码绘制，无 AI 水印）

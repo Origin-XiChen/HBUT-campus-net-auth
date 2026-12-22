@@ -66,6 +66,21 @@ public static class DaemonGuard
     {
         try
         {
+            var svc = ServiceControl.Query();
+            if (svc.Error != null) return (false, svc.Error);
+            if (svc.Installed && svc.State != ServiceControl.ServiceStateStopped)
+                return (svc.Running, svc.Running ? "系统服务正在托管" : "系统服务正在切换状态");
+            if (svc.Installed && svc.StartType == "auto")
+            {
+                var (ok, message) = ServiceControl.StartService();
+                if (ok) return (true, message);
+                EventLog.Record("service", "服务自动启动失败：" + message);
+                Notify.Custom(new NotifyRequest
+                {
+                    Kind = NotifyKind.Error, Topic = NotifyTopics.Maintenance,
+                    Title = "开机认证服务未启动", Message = message, AutoCloseSeconds = 20,
+                });
+            }
             var info = Daemon.Info();
             if (info.Ok)
             {
@@ -86,19 +101,6 @@ public static class DaemonGuard
                 return (true, "守护已在运行");
             }
             var cfg = Config.Load();
-
-            // 服务托管优先：用户态守护不能抢 47667，否则服务启动会因端口占用退出
-            if (string.Equals(cfg.GetString("service_mode"), "on", StringComparison.OrdinalIgnoreCase)
-                && ServiceControl.IsInstalled())
-            {
-                var (svcOk, svcMsg) = ServiceControl.StartService();
-                if (svcOk)
-                {
-                    Log.Info("服务托管：{0}", svcMsg);
-                    return (true, "已启动系统服务");
-                }
-                Log.Warn("服务启动失败（{0}），退回用户态守护", svcMsg);
-            }
 
             if (Daemon.IsRunning()) return (true, "守护已在运行");
 

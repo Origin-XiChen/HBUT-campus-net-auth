@@ -27,7 +27,7 @@ public static class NotifyTopics
     public const string Test = "test";
     /// <summary>认证成功的总开关（父）。</summary>
     public const string AuthOk = "auth_ok";
-    /// <summary>开机服务在锁屏阶段认证成功。</summary>
+    /// <summary>系统服务完成认证，无论当时是否已登录桌面。</summary>
     public const string AuthOkService = "auth_ok_service";
     /// <summary>登录后由自启动守护认证成功。</summary>
     public const string AuthOkUser = "auth_ok_user";
@@ -71,6 +71,28 @@ public static class Notify
 
     /// <summary>App 层注册的自绘横幅处理器（守护进程与界面进程都能用）。</summary>
     public static Action<NotifyRequest>? CustomHandler;
+
+    /// <summary>Session 0 没有桌面。由用户界面消费本次开机内最近的服务成功记录，静音也标记已读。</summary>
+    public static bool ServiceAuthOnce(JsonObject snap)
+    {
+        var at = snap.GetInt64("auth_at");
+        var age = Utils.Now() - at;
+        if (CustomHandler == null || snap.GetString("auth_owner") != AuthGate.Service || at <= 0 ||
+            age < 0 || age > Environment.TickCount64 / 1000) return false;
+        var id = $"{at}:{snap.GetInt64("auth_epoch")}";
+        const string key = "service_auth_seen";
+        lock (Sync)
+        {
+            if (State.Load().GetString(key) == id) return false;
+            State.Update(new JsonObject { [key] = id });
+            if (State.Load().GetString(key) != id) return false;
+        }
+        return Custom(new NotifyRequest
+        {
+            Kind = NotifyKind.Success, Topic = NotifyTopics.AuthOkService,
+            Title = "校园网已连接", Message = "系统服务已完成校园网认证", AutoCloseSeconds = 6,
+        });
+    }
 
     /// <summary>
     /// 通知开关判定：topic 为空或 test 一律放行；总开关关闭时除 test 外全部静音。

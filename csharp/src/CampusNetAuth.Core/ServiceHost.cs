@@ -8,8 +8,8 @@ namespace CampusNetAuth;
 /// 认证也就只能在被杀前的窗口里碰运气完成。
 ///
 /// 最小实现，不引 ServiceBase 包：
-///   ServiceMain → RegisterServiceCtrlHandlerEx → 报 RUNNING → 后台跑 <see cref="Daemon.Run"/>
-///   STOP/SHUTDOWN → 报 STOP_PENDING → 发 STOP 到守护端口 → 工作线程退出后报 STOPPED
+///   ServiceMain → RegisterServiceCtrlHandlerEx → 守护就绪后报 RUNNING
+///   STOP/SHUTDOWN → 报 STOP_PENDING → 通知守护退出 → 清理完成后报 STOPPED
 /// </summary>
 public static class ServiceHost
 {
@@ -26,7 +26,7 @@ public static class ServiceHost
     private const int ControlShutdown = 5;
 
     private static IntPtr _handle = IntPtr.Zero;
-    private static volatile bool _stopping;
+    private static readonly ServiceControlHandlerEx ControlHandler = Handler;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ServiceStatus
@@ -86,7 +86,7 @@ public static class ServiceHost
 
     private static void ServiceMain(int argc, IntPtr argv)
     {
-        _handle = RegisterServiceCtrlHandlerEx(ServiceControl.Name, Handler, IntPtr.Zero);
+        _handle = RegisterServiceCtrlHandlerEx(ServiceControl.Name, ControlHandler, IntPtr.Zero);
         if (_handle == IntPtr.Zero)
         {
             Log.Error("注册服务控制处理器失败：{0}", Marshal.GetLastWin32Error());
@@ -95,38 +95,34 @@ public static class ServiceHost
 
         Report(StateStartPending, 3000);
 
-        var worker = new Thread(() =>
+        try
         {
-            try
-            {
-                var code = Daemon.Run(Config.Load());
-                Log.Info("守护退出，退出码 {0}", code);
-            }
-            catch (Exception e)
-            {
-                Log.Error("守护异常退出：{0}", e.Message);
-            }
-            Report(StateStopped);
-        })
+            // 端口、配置与凭据就绪后才报告运行，不让固定延时覆盖启动失败的 STOPPED。
+            var code = Daemon.Run(Config.Load(), ready: () => Report(StateRunning));
+            Log.Info("守护退出，退出码 {0}", code);
+        }
+        catch (Exception e)
         {
-            IsBackground = false,
-            Name = "cna-daemon",
-        };
-        worker.Start();
-
-        // 给守护一点时间绑端口/写 pid，再报 RUNNING；失败时守护自己会退出，SCM 会看到 STOPPED
-        Thread.Sleep(300);
-        Report(_stopping ? StateStopPending : StateRunning);
+            Log.Error("守护异常退出：{0}", e.Message);
+        }
+        finally { Report(StateStopped); }
     }
 
     private static int Handler(int control, int eventType, IntPtr data, IntPtr context)
     {
         if (control is ControlStop or ControlShutdown)
         {
-            _stopping = true;
-            Report(StateStopPending, 10000);
-            // 别在控制回调里阻塞：开线程去发 STOP，工作线程退出后再报 STOPPED
-            Task.Run(() => { try { Daemon.Stop(10); } catch { } });
+            Report(StateStopPending, 25000);
+            Daemon.RequestStop();
+        }
+        if (control is ServiceControl.PauseReconnect or ServiceControl.ResumeReconnect)
+        {
+            try
+            {
+                var seconds = control == ServiceControl.PauseReconnect ? Config.Load().GetInt("logout_pause", 600) : 0;
+                return LogoutPause.WriteUntil(seconds > 0 ? Utils.Now() + seconds : 0) ? 0 : 1;
+            }
+            catch { return 1; }
         }
         return 0;
     }
@@ -138,7 +134,7 @@ public static class ServiceHost
         {
             Type = ServiceWin32OwnProcess,
             State = state,
-            AcceptedControls = ServiceAcceptStop | ServiceAcceptShutdown,
+            AcceptedControls = state == StateRunning ? ServiceAcceptStop | ServiceAcceptShutdown : 0,
             Win32ExitCode = 0,
             ServiceSpecificExitCode = 0,
             CheckPoint = state is StateStartPending or StateStopPending ? 1 : 0,

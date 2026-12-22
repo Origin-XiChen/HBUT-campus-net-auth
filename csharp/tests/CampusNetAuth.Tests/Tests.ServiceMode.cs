@@ -37,7 +37,7 @@ public static class ServiceModeTests
         try
         {
             ServiceCredential.Delete();
-            Assert.True(ServiceCredential.Save("selftest-password"), "应能写入降级凭据");
+            Assert.True(ServiceCredential.SaveAt(ServiceCredential.FallbackPath, "selftest-password"), "应能写入模拟凭据");
             Assert.Equal("MachineDpapi", ServiceCredential.Kind.ToString(), "应为 DPAPI 分支");
             Assert.Equal("selftest-password", ServiceCredential.Load() ?? "", "应能读回");
             Assert.True(File.Exists(ServiceCredential.FallbackPath), "文件应存在");

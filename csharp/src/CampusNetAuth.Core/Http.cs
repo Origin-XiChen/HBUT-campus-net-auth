@@ -68,6 +68,7 @@ public sealed class CookieJar
 /// </summary>
 public static class Http
 {
+    internal static bool LoopbackOnly { get; set; }
     public const string UserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -95,6 +96,8 @@ public static class Http
         CookieJar? cookieJar = null)
     {
         var url = $"http://{host}:{port}{path}";
+        if (LoopbackOnly && !new Uri(url).IsLoopback)
+            throw new InvalidOperationException("离线自检禁止访问外部网络");
         try
         {
             using var req = new HttpRequestMessage(new HttpMethod(method), url);

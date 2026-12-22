@@ -13,9 +13,10 @@ public static class ServiceUiTests
     private static HttpClient Client() =>
         new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };
 
-    private static JsonObject Get(ApiServer server, string path)
+    internal static JsonObject Get(ApiServer server, string path, string? body = null)
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{server.Port}{path}");
+        using var req = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, $"http://127.0.0.1:{server.Port}{path}");
+        if (body != null) req.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
         req.Headers.TryAddWithoutValidation("X-CNA-Token", server.Token);
         using var http = Client();
         var text = http.Send(req).Content.ReadAsStringAsync().Result;
@@ -47,11 +48,9 @@ public static class ServiceUiTests
     /// <summary>安装/卸载/重启在组件缺失时都必须"如实失败"，不能假装成功。</summary>
     public static void ServiceActionsFailHonestly()
     {
-        if (ServiceControl.IsInstalled())
-        {
-            Console.WriteLine("       [SKIP] 本机已装服务，跳过提权动作断言（CI 无服务，照常跑）");
-            return;
-        }
+        Assert.False(ServiceControl.IsInstalled());
+        Assert.False(AppInfo.Version.Contains('-'), "预发布版本需模拟关闭服务权限后再测试");
+        Assert.False(Config.Load().GetBool("experimental_service"));
 
         using var server = new ApiServer(firstDeploy: false, foreignFiles: new List<string>());
         server.Start();
@@ -72,9 +71,25 @@ public static class ServiceUiTests
         }
     }
 
-    /// <summary>「运行状况」卡片读 stats，接口必须始终给出这一段（没有历史时为空对象）。</summary>
+    internal static JsonObject LoopbackConfig(int port)
+    {
+        var cfg = Config.Defaults();
+        cfg["portal_host"] = "127.0.0.1";
+        cfg["portal_port"] = port;
+        cfg["proxy_guard"] = "off";
+        cfg["detect_targets"] = new JsonArray(new JsonObject { ["host"] = "127.0.0.1", ["port"] = port, ["path"] = "/probe" });
+        return cfg;
+    }
+
     public static void StatusExposesStats()
     {
+        using var portal = new FakePortal((_, path) => new FakePortal.Reply(200,
+            path.Contains("method=getOnlineUserInfo")
+                ? "{\"userIndex\":\"test-session\",\"service\":\"LT\",\"userIp\":\"127.0.0.1\",\"extra\":true}"
+                : "online"));
+        Assert.True(Config.Save(LoopbackConfig(portal.Port)));
+        AuthGate.Mark(AuthGate.User);
+        State.Update(new JsonObject { ["userIndex"] = "test-session" });
         using var server = new ApiServer(firstDeploy: false, foreignFiles: new List<string>());
         server.Start();
 
@@ -82,5 +97,11 @@ public static class ServiceUiTests
         Assert.True(st["stats"] is JsonObject,
             "status 应包含 stats 对象；error=" + (st["error"]?.ToString() ?? ""));
         Assert.True(st["events"] is JsonArray, "status 仍应包含 events（仪表盘复用）");
+        Assert.Equal("user", st.GetString("auth_owner"));
+        Assert.True(st.GetInt64("auth_at") > 0);
+        Assert.Equal("LT", st.GetObject("info")?.GetString("service"));
+        Assert.Equal(2, st.GetObject("info")?.Count);
+        Assert.DoesNotContain("test-session", st.ToJsonString());
+        Assert.Equal(typeof(ApiServer).Assembly.GetName().Version!.ToString(3), st.GetString("app_version").Split('-')[0]);
     }
 }

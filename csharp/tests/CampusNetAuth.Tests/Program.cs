@@ -99,18 +99,17 @@ public static class Program
         // 自检不碰真实配置/状态：**每次运行一个独立子目录**。
         // 不用 %TEMP%（沙箱禁止写）也不复用同一个目录——工作区内的 File.Delete 在沙箱里
         // 可能不生效（和 .git/refs 同一类问题），复用目录会把上一轮的 state 带进来。
-        var dataDir = Path.Combine(AppContext.BaseDirectory, "selftest_" + Environment.ProcessId);
-        try
-        {
-            if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);
-        }
-        catch
-        {
-        }
+        var dataDir = Path.Combine(AppContext.BaseDirectory, "selftest_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dataDir);
         Environment.SetEnvironmentVariable("CNA_DATA_DIR", dataDir);
-        // 服务凭据固定放 ProgramData，自检必须改道，否则会写真实机器凭据
-        Environment.SetEnvironmentVariable("CNA_SVC_DIR", dataDir);
+        Environment.SetEnvironmentVariable("CNA_SERVICE", null);
+        AppInfo.ServiceDataDir = Path.Combine(dataDir, "svc");
+        ServiceCredential.RestrictOverride = path => Path.GetDirectoryName(path) == AppInfo.ServiceDataDir;
+        AppInfo.SingletonPort = FakePortal.FreePort();
+        ServiceControl.QueryOverride = () => new ServiceSnapshot();
+        Autostart.ReadOverride = () => null;
+        ProxyGuard.StateOverride = () => new(false, "", "", false, false, "");
+        Http.LoopbackOnly = true;
         try
         {
             RunAll(args);
@@ -223,6 +222,7 @@ public static class Program
 
         Run("守护循环（离线退避→恢复清零→探测无结论→STOP）", DaemonLoopTests.RecoversFromOfflineBackoff);
         Run("守护循环（残留会话主动下线重试）", DaemonLoopTests.StaleSessionRecovery);
+        Run("守护循环（热加载配置与续约退出补写）", DaemonLoopTests.ReloadAndFlush);
 
         Run("通知开关（默认全开）", NotifySettingsTests.DefaultsAllowAll);
         Run("通知开关（认证成功拆两类）", NotifySettingsTests.AuthOkParentAndChildren);
@@ -247,6 +247,15 @@ public static class Program
         Run("控制通道（SNAP 快照）", ControlChannelTests.SnapshotIsSingleLine);
         Run("控制通道（CONFIG 指令）", ControlChannelTests.ConfigCommandApplies);
         Run("服务配置（写到指定路径）", ControlChannelTests.SaveAtWritesGivenPath);
+        Run("设置（写入失败拒绝继续，账号凭据成对更新）", RegressionTests.SaveFailures);
+        Run("设置（并发通知修改按键合并）", RegressionTests.NotifyMerge);
+        Run("设置（切换失败回滚，损坏配置不覆盖）", RegressionTests.PairRollback);
+        Run("服务（明确停止与查询失败）", RegressionTests.ServiceTransitions);
+        Run("服务（双目录配置和凭据同步）", RegressionTests.ServicePair);
+        Run("服务（下线与恢复必须确认）", RegressionTests.PauseConfirmation);
+        Run("服务（成功通知去重与静音）", RegressionTests.ServiceNotice);
+        Run("服务（卸载前置条件）", RegressionTests.UninstallGate);
+        Run("更新（任务结果保真）", RegressionTests.UpdateOutcomes);
 
         Console.WriteLine();
         Console.WriteLine(Failures.Count == 0

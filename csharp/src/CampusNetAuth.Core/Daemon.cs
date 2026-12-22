@@ -9,8 +9,34 @@ namespace CampusNetAuth;
 /// <summary>守护进程：单例端口、控制通道（STOP/CHECK/VER/NOTIFY）、认证循环。</summary>
 public static class Daemon
 {
-    /// <summary>运行中的配置对象（CONFIG 指令就地改写它，下一轮循环即生效）。</summary>
+    /// <summary>快照只显示当前循环已采纳的配置。</summary>
     private static JsonObject? _liveCfg;
+    private static (DateTime Config, DateTime Credential) _loadedAt;
+    private static (DateTime, DateTime) AccountStamp() =>
+        (File.GetLastWriteTimeUtc(AppInfo.ConfigPath), File.GetLastWriteTimeUtc(AppInfo.CredPath));
+    private static volatile bool _stopRequested;
+    internal static void RequestStop() => _stopRequested = true;
+
+    public static JsonObject? ServiceSnapshot(int pid)
+    {
+        if (pid <= 0) return null;
+        try
+        {
+            using var client = new TcpClient();
+            if (!client.ConnectAsync("127.0.0.1", AppInfo.SingletonPort).Wait(400)) return null;
+            var stream = client.GetStream();
+            stream.ReadTimeout = 800;
+            stream.WriteTimeout = 500;
+            stream.Write("SNAP"u8);
+            // 回执随连接结束；一次 TCP 读取不一定包含完整的 UTF-8 JSON。
+            var buffer = new byte[32768];
+            var count = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+            if (count == 0 || count == buffer.Length) return null;
+            var snap = JsonNode.Parse(buffer.AsSpan(0, count)) as JsonObject;
+            return snap?.GetString("mode") == AuthGate.Service && snap.GetInt("pid") == pid ? snap : null;
+        }
+        catch { return null; }
+    }
 
     public static bool IsRunning()
     {
@@ -253,7 +279,7 @@ public static class Daemon
     /// </summary>
     private static void CheckUpdateNoticeAsync()
     {
-        if (UiRunning()) return;
+        if (Http.LoopbackOnly || UiRunning()) return;
         Task.Run(() =>
         {
             try
@@ -336,7 +362,7 @@ public static class Daemon
         }
     }
 
-    public static int Run(JsonObject cfg, bool autostart = false)
+    public static int Run(JsonObject cfg, bool autostart = false, Action? ready = null)
     {
         // 服务态与用户态只能有一个在跑：服务已托管时用户态守护直接退出，不抢端口也不弹通知
         // 先查注册表（廉价）：没装服务就不去 spawn sc.exe，避免每次启动都拖慢
@@ -359,12 +385,18 @@ public static class Daemon
         }
 
         using var lifetime = new CancellationTokenSource();
+        _stopRequested = false;
+        JsonObject? totals = null;
         WritePid();
         DaemonGuard.ClearManualStop();
         try
         {
             // 服务态用机器级凭据（SYSTEM 解不开用户 DPAPI）
-            var cred = AppInfo.IsServiceMode ? ServiceCredential.Load() : CredentialStore.Load();
+            _loadedAt = AccountStamp();
+            string? cred;
+            if (AppInfo.IsServiceMode) cred = ServiceCredential.Load();
+            else if (File.Exists(AppInfo.ConfigPath)) (cfg, cred) = Config.ReadAccount();
+            else cred = CredentialStore.Load();
             if (string.IsNullOrEmpty(cfg.GetString("username")) || string.IsNullOrEmpty(cred))
             {
                 Log.Error("尚未配置账号密码，请先运行 setup");
@@ -372,9 +404,13 @@ public static class Daemon
             }
 
 
+            if (AppInfo.IsServiceMode && cfg.GetString("service_revision") is { Length: > 0 } revision
+                && State.Load().GetString("service_revision") != revision)
+            {
+                State.Update(new JsonObject { ["service_revision"] = revision }, "userIndex", "loginTime", "online_info");
+            }
             try { State.Update(new JsonObject { ["daemon_version"] = AppInfo.Version }); } catch { }
             var client = new PortalClient(cfg);
-            // CONFIG 指令要就地修改运行中的配置：控制通道拿不到局部变量，用静态引用
             _liveCfg = cfg;
 
             if (autostart && !AppInfo.IsServiceMode && cfg.GetString("proxy_guard", "auto") == "auto")
@@ -388,7 +424,6 @@ public static class Daemon
             var keepaliveIv = cfg.GetInt("keepalive_interval", 300);
             var verifyIv = cfg.GetInt("verify_interval", 5);
             var recheckIv = cfg.GetInt("recheck_interval", 30);
-            var pauseIv = cfg.GetInt("logout_pause", 600);
 
             Log.Info("守护启动 | 账号={0} | 服务={1} | 门户={2}:{3} | 检测周期={4}s | 离线退避={5}s | " +
                      "失败重试={6}s | 最长退避={7}s | 请求超时={8}s | 保活={9}s | 恢复快探={10}s",
@@ -398,7 +433,7 @@ public static class Daemon
             Log.Info("守护规则：仅当校园网(iHBUT)门户可达且未认证时才登录，校外网络静默等待；" +
                      "在线时每 {0}s 主动续约会话", keepaliveIv);
 
-            var totals = StatsTotals.Load();
+            totals = StatsTotals.Load();
             var stats = new Dictionary<string, int>
             {
                 ["loops"] = 0, ["login_ok"] = 0, ["login_fail"] = 0,
@@ -426,11 +461,43 @@ public static class Daemon
             var blockedReason = "";
             var authClean = false;
             double? lastUpdateCheck = null;
+            ready?.Invoke();
 
             while (true)
             {
                 try
                 {
+                    if (_stopRequested) return 0;
+                    // 等待期间保存的配置只在轮次边界切换，不能把新密码与旧门户混用。
+                    if (!AppInfo.IsServiceMode && AccountStamp() != _loadedAt)
+                    {
+                        var stamp = AccountStamp();
+                        var (next, password) = Config.ReadAccount();
+                        if (next.GetString("username").Length == 0 || string.IsNullOrEmpty(password))
+                        {
+                            Log.Warn("新配置或凭据不可用，暂停认证等待重试");
+                            if (Wait(listener, 5, watchConfig: false) == "STOP") return 0;
+                            continue;
+                        }
+                        _loadedAt = stamp;
+                        _liveCfg = cfg = next;
+                        client = new PortalClient(cfg);
+                        cred = password;
+                        username = cfg.GetString("username");
+                        interval = cfg.GetInt("interval");
+                        retry = cfg.GetInt("retry_interval");
+                        maxInterval = cfg.GetInt("max_interval");
+                        offlineInterval = cfg.GetInt("offline_interval");
+                        keepaliveIv = cfg.GetInt("keepalive_interval");
+                        verifyIv = cfg.GetInt("verify_interval");
+                        recheckIv = cfg.GetInt("recheck_interval");
+                        persistedIndex = State.Load().GetString("userIndex");
+                        portalOk = authClean = staleNotified = false;
+                        failStreak = staleStreak = 0;
+                        blockedReason = "";
+                        prevOnline = null;
+                        Log.Info("用户守护已重新加载配置，检测周期={0}s", interval);
+                    }
                     stats["loops"]++;
 
                     if (!portalOk)
@@ -454,7 +521,7 @@ public static class Daemon
                         portalOk = true;
                         if (failStreak > 0)
                         {
-                            stats["state_flips"]++;
+                            Bump("state_flips");
                             failStreak = 0;
                             Log.Info("校园网门户已恢复，重置检测退避，立即重试");
                         }
@@ -468,7 +535,7 @@ public static class Daemon
                             EventLog.Record("restored", "网络已恢复在线");
                         else if (online == false && prevOnline == true)
                         {
-                            if (pauseIv > 0 && LogoutPause.Left() > 0)
+                            if (LogoutPause.Left() > 0)
                                 EventLog.Record("offline", "手动下线中，静默期内不会自动重连");
                             else
                                 EventLog.Record("lost", "检测到未认证，正在自动重连…");
@@ -501,12 +568,8 @@ public static class Daemon
                         blockedReason = "";
 
                         var now = Environment.TickCount64 / 1000.0;
-                        if (pauseIv > 0 && LogoutPause.Left() > 0)
-                        {
-                            // 在线时不打断用户操作，仅保持节奏
-                        }
-
-                        if (!string.IsNullOrEmpty(persistedIndex)
+                        persistedIndex = State.Load().GetString("userIndex");
+                        if (LogoutPause.Left() == 0 && !string.IsNullOrEmpty(persistedIndex)
                             && now - lastKeepalive >= keepaliveIv)
                         {
                             lastKeepalive = now;
@@ -515,7 +578,12 @@ public static class Daemon
                                 var kr = client.Keepalive(persistedIndex);
                                 if (kr != null && kr.GetString("result").ToLowerInvariant() == "success")
                                 {
-                                    stats["keepalive_ok"]++;
+                                    Bump("keepalive_ok");
+                                    if (AppInfo.IsServiceMode)
+                                    {
+                                        var details = PortalClient.DisplayInfo(client.OnlineInfo(persistedIndex));
+                                        if (details.Count > 0) State.Update(new JsonObject { ["online_info"] = details });
+                                    }
                                 }
                                 else
                                 {
@@ -565,7 +633,8 @@ public static class Daemon
                     }
 
                     // ---- 手动下线静默期：不自动登回 ----
-                    var left = pauseIv > 0 ? LogoutPause.Left() : 0;
+                    if (_stopRequested) return 0;
+                    var left = LogoutPause.Left();
                     if (left > 0)
                     {
                         var deadline = Utils.Now() + left;
@@ -589,9 +658,38 @@ public static class Daemon
                         if (Wait(listener, interval) == "STOP") return 0;
                         continue;
                     }
+                    if (!AppInfo.IsServiceMode && AccountStamp() != _loadedAt) continue;
                     var res = client.Login(username, cred, loginPage: loginPage);
                     if (res.GetString("result") == "success")
                     {
+                        var candidate = res.GetString("userIndex");
+                        Log.Info("门户已接受登录，等待联网复核");
+                        if (Wait(listener, verifyIv) == "STOP") return 0;
+                        if (LogoutPause.Left() > 0 || (!AppInfo.IsServiceMode && AccountStamp() != _loadedAt)) continue;
+                        var (online3, _) = client.CheckOnline();
+                        if (online3 == false)
+                        {
+                            staleStreak++;
+                            Bump("stale_recover");
+                            Log.Warn("登录后复核未通过（疑似门户残留会话/认证异常，连续第 {0} 次），先主动下线清理再重新认证…",
+                                staleStreak);
+                            var (loOk, loMsg) = LogoutStale(client, candidate.Length > 0 ? candidate : persistedIndex, username, cred);
+                            if (!loOk) Log.Warn("主动下线未确认：{0}", loMsg);
+                            if (staleStreak >= 3 && !staleNotified)
+                            {
+                                staleNotified = true;
+                                Notify.System("校园网认证异常", "门户返回成功但会话未建立（残留会话），已自动清理并重试",
+                                    10, true, NotifyTopics.AuthError);
+                            }
+                            if (Wait(listener, interval) == "STOP") return 0;
+                            continue;
+                        }
+                        if (online3 == null)
+                        {
+                            Log.Info("登录后联网复核无结论，等待下一轮检测");
+                            if (Wait(listener, interval) == "STOP") return 0;
+                            continue;
+                        }
                         Bump("login_ok");
                         // 记录这次认证由谁完成：服务态还是用户态（界面据此决定通知配色/来源）
                         AuthGate.Mark(AppInfo.IsServiceMode ? AuthGate.Service : AuthGate.User);
@@ -604,58 +702,29 @@ public static class Daemon
                         }
                         failStreak = 0;
 
-                        if (!string.IsNullOrEmpty(res.GetString("userIndex")))
-                        {
-                            persistedIndex = res.GetString("userIndex");
-                            State.Update(new JsonObject
-                            {
-                                ["userIndex"] = persistedIndex,
-                                ["loginTime"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                            }, "last_error");
-                        }
-
+                        persistedIndex = candidate;
                         var info = client.OnlineInfo();
+                        State.Update(new JsonObject
+                        {
+                            ["userIndex"] = persistedIndex,
+                            ["loginTime"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                            ["online_info"] = PortalClient.DisplayInfo(info),
+                        }, "last_error");
                         var extra = "";
                         if (info != null)
                         {
                             extra = $" | IP={info.GetString("userIp", "?")} 服务={info.GetString("service", "?")}" +
                                     $" 套餐={info.GetString("userGroup", "?")}";
                         }
-                        // 两种身份必须一眼分开：登录前（服务）与登录后（用户），
-                        // 否则无法判断"开机/锁屏阶段到底有没有认证成功"
-                        var phase = AppInfo.IsServiceMode ? "开机认证·登录前" : "登录后";
-                        Log.Info("登录成功（{0}）{1}", phase, extra);
-                        EventLog.Record("login_ok", "认证成功（" + phase + "）" + extra);
-
-                        if (Wait(listener, verifyIv) == "STOP") return 0;
-                        var (online3, _) = client.CheckOnline();
-                        if (online3 == false)
-                        {
-                            staleStreak++;
-                            Bump("stale_recover");
-                            Log.Warn("登录后复核未通过（疑似门户残留会话/认证异常，连续第 {0} 次），先主动下线清理再重新认证…",
-                                staleStreak);
-                            var (loOk, loMsg) = LogoutStale(client, persistedIndex, username, cred);
-                            if (!loOk) Log.Warn("主动下线未确认：{0}", loMsg);
-                            if (staleStreak >= 3 && !staleNotified)
-                            {
-                                staleNotified = true;
-                                Notify.System("校园网认证异常", "门户返回成功但会话未建立（残留会话），已自动清理并重试",
-                                    10, true, NotifyTopics.AuthError);
-                            }
-                            if (Wait(listener, interval) == "STOP") return 0;
-                            continue;
-                        }
-                        Notify.Custom(new NotifyRequest
+                        var source = AppInfo.IsServiceMode ? "系统服务" : "用户守护";
+                        Log.Info("登录成功（{0}）{1}", source, extra);
+                        EventLog.Record("login_ok", "认证成功（" + source + "）" + extra);
+                        if (!AppInfo.IsServiceMode) Notify.Custom(new NotifyRequest
                         {
                             Kind = NotifyKind.Success,
-                            Topic = AppInfo.IsServiceMode
-                                ? NotifyTopics.AuthOkService
-                                : NotifyTopics.AuthOkUser,
-                            Title = AppInfo.IsServiceMode ? "开机认证成功" : "网络已连接",
-                            Message = AppInfo.IsServiceMode
-                                ? "锁屏阶段已完成校园网认证，登录后无需再等"
-                                : "校园网认证成功",
+                            Topic = NotifyTopics.AuthOkUser,
+                            Title = "网络已连接",
+                            Message = "校园网认证成功",
                             Context = Diagnostic(cfg),
                             AutoCloseSeconds = 6,
                         });
@@ -753,6 +822,7 @@ public static class Daemon
         finally
         {
             lifetime.Cancel();
+            if (totals != null) StatsTotals.Save(totals, minGap: 0);
             _liveCfg = null;
             try { listener.Stop(); } catch { }
             RemovePid();
@@ -778,11 +848,18 @@ public static class Daemon
     /// 可中断等待：STOP 返回 "STOP"，CHECK 返回 "CHECK"，超时返回 null。
     /// 空连接/VER/NOTIFY 不打断等待。
     /// </summary>
-    private static string? Wait(TcpListener listener, double seconds)
+    private static string? Wait(TcpListener listener, double seconds, bool watchConfig = true)
     {
         var deadline = DateTime.UtcNow.AddSeconds(Math.Max(0, seconds));
+        var checkAt = 0L;
         while (true)
         {
+            if (_stopRequested) return "STOP";
+            if (watchConfig && !AppInfo.IsServiceMode && Environment.TickCount64 >= checkAt)
+            {
+                checkAt = Environment.TickCount64 + 1000;
+                if (AccountStamp() != _loadedAt) return "CHECK";
+            }
             var remain = deadline - DateTime.UtcNow;
             if (remain <= TimeSpan.Zero) return null;
             if (!listener.Pending())
@@ -850,9 +927,10 @@ public static class Daemon
                 }
                 if (command == "CONFIG")
                 {
-                    var (cfgOk, cfgMsg) = ApplyConfig(_liveCfg ?? Config.Load(), arg,
+                    var (cfgOk, cfgMsg) = ApplyConfig(Config.Load(), arg,
                         allowRemote: !AppInfo.IsServiceMode);
                     Reply(stream, cfgOk ? "OK" : "ERR " + cfgMsg);
+                    if (cfgOk) return "CHECK";
                     continue;
                 }
                 // 空连接/未知指令：不打断
@@ -902,6 +980,9 @@ public static class Daemon
             ["auth_owner"] = AuthGate.CurrentOwner(),
             ["auth_at"] = AuthGate.LastAuthAt(),
             ["auth_epoch"] = st.GetInt64("auth_epoch"),
+            ["info"] = PortalClient.DisplayInfo(st["online_info"] as JsonObject),
+            ["logout_pause"] = cfg.GetInt("logout_pause", 600),
+            [AppInfo.LogoutPauseKey] = st.GetInt64(AppInfo.LogoutPauseKey),
             ["last_error"] = st["last_error"]?.DeepClone(),
             ["stats"] = StatsTotals.Load().DeepClone(),
             ["events"] = tail,
@@ -909,8 +990,7 @@ public static class Daemon
     }
 
     /// <summary>
-    /// CONFIG 指令：界面（或提权助手）下发的配置。合并 → 归一 → 落盘 → 就地生效，
-    /// 让服务态不必等重启。返回 ERR 时配置保持原样。
+    /// 旧版用户守护 CONFIG 只接受检测参数，服务态拒绝该命令。
     /// </summary>
     public static (bool Ok, string Message) ApplyConfig(JsonObject cfg, string payload,
         bool allowRemote = true)
@@ -923,13 +1003,16 @@ public static class Daemon
             if (JsonNode.Parse(payload) is not JsonObject incoming)
                 return (false, "配置必须是 JSON 对象");
 
-            var merged = Config.Sanitize(Config.Load());
-            foreach (var kv in incoming) merged[kv.Key] = kv.Value?.DeepClone();
-            var clean = Config.Sanitize(merged);
-            Config.Save(clean);
-
-            foreach (var key in clean.Select(kv => kv.Key).ToList())
-                cfg[key] = clean[key]?.DeepClone();
+            if (incoming.Any(kv => kv.Key is not ("interval" or "offline_interval" or "retry_interval"
+                or "max_interval" or "timeout" or "probe_timeout" or "keepalive_interval" or "verify_interval" or "recheck_interval")))
+                return (false, "控制通道仅接受检测参数");
+            var saved = Config.Edit(merged =>
+            {
+                foreach (var kv in incoming) merged[kv.Key] = kv.Value?.DeepClone();
+            });
+            if (!saved) return (false, "配置写入失败");
+            var clean = Config.Load();
+            foreach (var kv in incoming) cfg[kv.Key] = clean[kv.Key]?.DeepClone();
             Log.Info("收到界面下发的配置更新（{0} 项），已生效", incoming.Count);
             return (true, "");
         }

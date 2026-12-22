@@ -62,22 +62,34 @@ public static class State
 public sealed class CrossProcessLock : IDisposable
 {
     private FileStream? _fs;
+    public bool Acquired => _fs != null;
     private readonly string _path;
+    private readonly bool _deleteOnClose;
 
-    public CrossProcessLock(string path, TimeSpan? timeout = null)
+    public CrossProcessLock(string path, TimeSpan? timeout = null, bool deleteOnClose = false)
     {
         _path = path;
+        _deleteOnClose = deleteOnClose;
         var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(3));
         while (true)
         {
             try
             {
-                _fs = new FileStream(_path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                _fs = deleteOnClose
+                    ? new FileStream(_path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)
+                    : new FileStream(_path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 return;
             }
             catch (IOException)
             {
                 if (DateTime.UtcNow >= deadline) return; // fail-open
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (deleteOnClose)
+            {
+                // DeleteOnClose：上一个持有者刚释放时文件处于 delete-pending，紧接着的重试会短暂拿到
+                // ACCESS_DENIED（不是权限问题）。按竞态重试，超时后仍按 fail-open 处理。
+                if (DateTime.UtcNow >= deadline) return;
                 Thread.Sleep(50);
             }
             catch
@@ -89,8 +101,10 @@ public sealed class CrossProcessLock : IDisposable
 
     public void Dispose()
     {
+        if (_fs == null) return;
         try { _fs?.Dispose(); } catch { }
         _fs = null;
+        if (_deleteOnClose) return;
         try { File.Delete(_path); } catch { }
     }
 }
