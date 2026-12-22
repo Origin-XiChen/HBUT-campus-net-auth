@@ -216,6 +216,9 @@ public static class DaemonLoopTests
             return new FakePortal.Reply(200, path == "/probe" ? "online" : "{\"result\":\"success\"}");
         });
         var cfg = ServiceUiTests.LoopbackConfig(portal.Port);
+        // 首轮续约的判据是 uptime - lastKeepalive(0) >= keepalive_interval；
+        // 默认 300s 在刚开机的 CI 运行器上等不到，用下限 30s（归一允许的最小值）。
+        cfg["keepalive_interval"] = 30;
         cfg["username"] = "1234567890";
         Assert.True(Config.Save(cfg));
         Assert.True(CredentialStore.Save("selftest-password"));
