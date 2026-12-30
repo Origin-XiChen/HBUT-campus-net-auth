@@ -20,6 +20,14 @@ internal sealed class FakePortal : IDisposable
 
     public int Port { get; }
     public List<string> Hits { get; } = new();
+    public int HitCount
+    {
+        get { lock (Hits) return Hits.Count; }
+    }
+    public void ClearHits()
+    {
+        lock (Hits) Hits.Clear();
+    }
 
     /// <summary>随机端口（最常用）。</summary>
     public FakePortal(Func<string, string, Reply?> route) : this(0, route)

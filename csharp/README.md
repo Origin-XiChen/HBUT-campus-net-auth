@@ -34,7 +34,7 @@ dotnet run --project tests/CampusNetAuth.Tests -- --notify   # 手动探针：�
 ```
 
 自检是零依赖控制台（不走 vstest）：沙箱里 `dotnet test` 的 testhost 会因
-`OpenProcess` 拒绝访问而启动失败。当前 **107 项**：7 组 RSA 黄金向量（与 Python 版逐字节
+`OpenProcess` 拒绝访问而启动失败。当前 **109 项**：7 组 RSA 黄金向量（与 Python 版逐字节
 一致）、反转/编码、版本比较、配置归一、登录页判定、input 解析，以及 2026-12-06 补的
 更新校验（URL 白名单/大小/SHA256/PE）、API token+Host 鉴权、门户发现与公钥 pinning、
 代理守卫决策、守护 `VER` 回执解析、按 pid 强杀的归属校验（含真子进程）、退避公式与

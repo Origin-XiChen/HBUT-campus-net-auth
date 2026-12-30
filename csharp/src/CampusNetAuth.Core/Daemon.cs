@@ -107,8 +107,11 @@ public static class Daemon
     }
 
     public static (bool Stale, string? Version, string Reason) Stale()
+        => Stale(IsRunning());
+
+    public static (bool Stale, string? Version, string Reason) Stale(bool running)
     {
-        if (!IsRunning()) return (false, null, "守护未运行");
+        if (!running) return (false, null, "守护未运行");
         var (ok, ver, path, detail) = Info();
         if (ok)
         {

@@ -15,6 +15,8 @@ public sealed class ApiServer : IDisposable
     private readonly Dictionary<string, TaskEntry> _tasks = new();
     private readonly object _lock = new();
     private (long Time, string Host, int Port, string Index, bool? Online, JsonObject Info, bool? Portal)? _probe;
+    private int _probeGeneration;
+    private bool _probeRefreshing;
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private readonly bool _firstDeploy;
@@ -24,6 +26,7 @@ public sealed class ApiServer : IDisposable
     public int Port { get; private set; }
 
     public event Action<string>? WindowAction;
+    internal Func<(bool? Online, JsonObject Info, bool? Portal)>? ProbeOverride { get; set; }
 
     private sealed class TaskEntry
     {
@@ -198,7 +201,18 @@ public sealed class ApiServer : IDisposable
             {
                 var n = 200;
                 if (int.TryParse(request.QueryValue("n"), out var parsed)) n = parsed;
-                return JsonResponse(new JsonObject { ["text"] = TailLog(n) });
+                var scope = request.QueryValue("scope") ?? "user";
+                if (scope is not ("user" or "service"))
+                    return JsonResponse(new JsonObject { ["ok"] = false, ["error"] = "未知日志来源" }, 400);
+                var logPath = scope == "service"
+                    ? Path.Combine(AppInfo.ServiceDataDir, "campusnet.log")
+                    : AppInfo.LogPath;
+                return JsonResponse(new JsonObject
+                {
+                    ["ok"] = true,
+                    ["scope"] = scope,
+                    ["text"] = TailLog(logPath, n),
+                });
             }
             case "/api/task":
                 return JsonResponse(TaskStatus(request.QueryValue("id") ?? ""));
@@ -368,33 +382,69 @@ public sealed class ApiServer : IDisposable
 
     // ---------- 状态 ----------
     private void Probe(PortalClient client, string index,
-        out bool? online, out JsonObject info, out bool? portal)
+        out bool? online, out JsonObject info, out bool? portal, out bool pending)
     {
+        int generation;
+        (long Time, string Host, int Port, string Index, bool? Online, JsonObject Info, bool? Portal)? cached;
         lock (_lock)
         {
-            if (_probe is { } cached && cached.Host == client.Host && cached.Port == client.Port
-                && cached.Index == index && Utils.Now() - cached.Time < 5)
+            cached = _probe is { } value && value.Host == client.Host && value.Port == client.Port
+                && value.Index == index ? value : null;
+            if (cached is { } fresh && Utils.Now() - fresh.Time < 5)
             {
-                online = cached.Online;
-                info = (JsonObject)cached.Info.DeepClone();
-                portal = cached.Portal;
+                online = fresh.Online;
+                info = (JsonObject)fresh.Info.DeepClone();
+                portal = fresh.Portal;
+                pending = false;
                 return;
             }
+
+            pending = true;
+            generation = _probeGeneration;
+            if (_probeRefreshing)
+            {
+                online = cached?.Online;
+                info = cached == null ? new JsonObject() : (JsonObject)cached.Value.Info.DeepClone();
+                portal = cached?.Portal;
+                return;
+            }
+            _probeRefreshing = true;
         }
 
-        var (o, _) = client.CheckOnline();
-        bool? p = null;
-        JsonObject i = new();
-        if (o == null)
+        // Http.Request is synchronous; keep a slow portal probe off the request pool as well as off the API response.
+        _ = Task.Factory.StartNew(() =>
         {
-            p = client.PortalReachable();
-        }
-        if ((o == true || p == true) && index.Length > 0)
-            i = PortalClient.DisplayInfo(client.OnlineInfo(index));
-        lock (_lock) _probe = (Utils.Now(), client.Host, client.Port, index, o, i, p);
-        online = o;
-        info = (JsonObject)i.DeepClone();
-        portal = p;
+            bool? result = null;
+            bool? reachable = null;
+            JsonObject details = new();
+            try
+            {
+                if (ProbeOverride is { } injected)
+                {
+                    (result, details, reachable) = injected();
+                }
+                else
+                {
+                    (result, _) = client.CheckOnline();
+                    if (result == null) reachable = client.PortalReachable();
+                    if ((result == true || reachable == true) && index.Length > 0)
+                        details = PortalClient.DisplayInfo(client.OnlineInfo(index));
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Debug("界面状态探测失败：{0}", e.GetType().Name);
+            }
+            lock (_lock)
+            {
+                if (generation != _probeGeneration) return;
+                _probe = (Utils.Now(), client.Host, client.Port, index, result, details, reachable);
+                _probeRefreshing = false;
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        online = cached?.Online;
+        info = cached == null ? new JsonObject() : (JsonObject)cached.Value.Info.DeepClone();
+        portal = cached?.Portal;
     }
 
     private JsonObject BuildStatus()
@@ -403,9 +453,10 @@ public sealed class ApiServer : IDisposable
         var client = new PortalClient(cfg);
         var st = State.Load();
         var svc = ServiceControl.Query();
-        Probe(client, svc.Running ? "" : st.GetString("userIndex"), out var online, out var info, out var portal);
-        var (stale, daemonVer, _) = Daemon.Stale();
+        Probe(client, svc.Running ? "" : st.GetString("userIndex"),
+            out var online, out var info, out var portal, out var probePending);
         var running = Daemon.IsRunning();
+        var (stale, daemonVer, _) = Daemon.Stale(running);
         var (candidate, candidateVer) = Upgrade.FindCandidate();
 
         var netText = online switch
@@ -422,6 +473,7 @@ public sealed class ApiServer : IDisposable
         var status = new JsonObject
         {
             ["online"] = online,
+            ["probe_pending"] = probePending,
             ["info"] = info,
             ["portal"] = portal,
             ["net_text"] = netText,
@@ -578,7 +630,12 @@ public sealed class ApiServer : IDisposable
 
     private void InvalidateProbe()
     {
-        lock (_lock) _probe = null;
+        lock (_lock)
+        {
+            _probeGeneration++;
+            _probe = null;
+            _probeRefreshing = false;
+        }
     }
 
     // ---------- 任务 ----------
@@ -832,22 +889,23 @@ public sealed class ApiServer : IDisposable
         }
     }
 
-    private static string TailLog(int n)
+    private static string TailLog(string path, int n)
     {
         try
         {
-            if (!File.Exists(AppInfo.LogPath)) return "（暂无日志）";
-            using var fs = new FileStream(AppInfo.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (!File.Exists(path)) return "（暂无日志）";
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var length = fs.Length;
             var start = Math.Max(0, length - 256 * 1024);
             fs.Seek(start, SeekOrigin.Begin);
             using var reader = new StreamReader(fs, Encoding.UTF8);
             var lines = reader.ReadToEnd().Split('\n');
-            return string.Join("\n", lines.TakeLast(Math.Max(1, n))).TrimEnd();
+            return string.Join("\n", lines.TakeLast(Math.Clamp(n, 1, 500))).TrimEnd();
         }
         catch (Exception e)
         {
-            return "（暂无日志）" + e.Message;
+            Log.Debug("读取日志失败（{0}）：{1}", Path.GetFileName(path), e.GetType().Name);
+            return "日志暂不可读";
         }
     }
 

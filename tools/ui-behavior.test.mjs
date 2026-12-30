@@ -27,26 +27,32 @@ async function page(){
   const get = id => elements.get('#' + id);
   const services = ['default', 'LT'].map(v => Object.assign(element(), {dataset:{v}}));
   get('segService').querySelectorAll = () => services;
+  const logScopes = ['user','service'].map(scope => Object.assign(element(), {dataset:{scope}}));
+  get('logScope').querySelectorAll = () => logScopes;
   const state = {
     host:'127.0.0.1:80', username:'1234567890', service:'default', online:false, info:{},
     cfg:{interval:30, notify:{}}, events:[], app_version:'1.3.2', daemon:true, daemon_pid:21,
   };
+  let activePage = 'connect';
   const routes = new Map([['/api/status', () => structuredClone(state)]]);
   const context = vm.createContext({
     URLSearchParams, location:{search:''}, sessionStorage:{getItem(){},setItem(){}},
-    window:{addEventListener(){}}, document:{querySelector:s => elements.get(s),
-      querySelectorAll:() => [], addEventListener(){}, createElement:element, getElementById:get},
+    window:{addEventListener(){}}, document:{querySelector:s =>
+      s === '.nav-item.active' ? {dataset:{page:activePage}} : elements.get(s),
+      querySelectorAll:s => s === '#logScope button' ? logScopes : [],
+      addEventListener(){}, createElement:element, getElementById:get},
     setTimeout(fn, ms){ if (ms <= 1000) queueMicrotask(fn); }, clearTimeout(){}, setInterval(){},
     async fetch(url, opt){
       const body = opt.body ? JSON.parse(opt.body) : null;
-      const result = await routes.get(url.split('?')[0])?.(body);
+      const result = await routes.get(url.split('?')[0])?.(body, url);
       return {json:() => result ?? {}};
     },
   });
   vm.runInContext(script, context);
   await tick();
   assert.equal(get('inUser').value, state.username);
-  return {get, state, routes, services, load:context.load, loadSvc:context.loadSvc, open:context.openUpdateDialog};
+  return {get, state, routes, services, logScopes, load:context.load, loadSvc:context.loadSvc,
+    loadLog:context.loadLog, setActivePage:page => { activePage = page; }, open:context.openUpdateDialog};
 }
 
 test('轮询保留多字段草稿，提交期间的新密码不会被清空', async () => {
@@ -82,8 +88,9 @@ test('保存失败保留输入，成功后的迟到轮询不能覆盖新值', as
   const old = load();
   routes.set('/api/status', () => state);
   routes.set('/api/config', () => { state.cfg.interval = 77; return {ok:true}; });
-  await get('btnSaveAuto').onclick();
+  const save = get('btnSaveAuto').onclick();
   finish({...state, cfg:{interval:30}});
+  await save;
   await old;
   assert.equal(Number(get('inInterval').value), 77);
 });
@@ -155,4 +162,49 @@ test('更新失败、无需更新、暂时断连均可关闭；只有明确回�
     get('updateLater').onclick();
     assert.equal(get('updateMask').classList.contains('show'), false);
   }
+});
+
+test('状态轮询合并进行中的请求，并显示后台探测态', async () => {
+  const {get, state, routes, load} = await page();
+  state.online = null;
+  state.probe_pending = true;
+  await load();
+  assert.equal(get('stateText').textContent, '正在检测…');
+  assert.equal(get('stNet').textContent, '检测中');
+
+  let count = 0, active = 0, peak = 0, release;
+  routes.set('/api/status', () => new Promise(resolve => {
+    count++; active++; peak = Math.max(peak, active);
+    release = value => { active--; resolve(value); };
+  }));
+  const first = load();
+  await tick();
+  const second = load();
+  await tick();
+  assert.equal(count, 1, '同一时刻只允许一个 /api/status 请求');
+  release({...state, probe_pending:false, online:true});
+  await tick();
+  assert.equal(count, 2, '运行期间的手动刷新最多排队一次');
+  release({...state, probe_pending:false, online:true});
+  await Promise.all([first, second]);
+  assert.equal(peak, 1, '状态请求不能并行堆积');
+});
+
+test('日志只在状态页加载，并按选中的日志来源读取', async () => {
+  const {get, routes, logScopes, load, setActivePage} = await page();
+  let requested = '';
+  routes.set('/api/log', (_, url) => {
+    requested = new URL(url, 'http://localhost').searchParams.get('scope');
+    return {ok:true, scope:requested, text:requested + ' log'};
+  });
+  await load();
+  assert.equal(requested, '', '其他页面不应轮询日志');
+  setActivePage('status');
+  await load();
+  assert.equal(requested, 'user');
+  assert.equal(get('logBox').textContent, 'user log');
+  logScopes[1].onclick();
+  await tick();
+  assert.equal(requested, 'service');
+  assert.equal(get('logBox').textContent, 'service log');
 });

@@ -1035,7 +1035,13 @@ input{font-family:inherit;font-size:inherit}
           <div class="hint" style="margin-top:10px">立即检测 = 检查当前在线状态，若未认证将自动登录</div>
         </div>
         <div class="card">
-          <div class="card-title">运行日志</div>
+          <div class="row" style="justify-content:space-between;align-items:center;gap:12px">
+            <div class="card-title">运行日志</div>
+            <div class="seg" id="logScope">
+              <button class="active" data-scope="user">用户守护</button>
+              <button data-scope="service">开机服务</button>
+            </div>
+          </div>
           <div class="log" id="logBox">（载入中…）</div>
         </div>
       </section>
@@ -1197,6 +1203,27 @@ const accountDraft = formDraft(['inHost','inUser','inPass']);
 const detectDraft = formDraft(['inInterval','inOffline','inRetry','inMax','inTimeout']);
 let passwordRevision = 0;
 $('#inPass').addEventListener('input', () => passwordRevision++);
+let logScope = 'user', logSequence = 0;
+document.querySelectorAll('#logScope button').forEach(button => {
+  button.onclick = () => {
+    logScope = button.dataset.scope === 'service' ? 'service' : 'user';
+    document.querySelectorAll('#logScope button').forEach(item =>
+      item.classList.toggle('active', item.dataset.scope === logScope));
+    loadLog();
+  };
+});
+async function loadLog(){
+  const sequence = ++logSequence;
+  try {
+    const result = await api('/api/log?scope=' + logScope + '&n=200');
+    if (sequence !== logSequence || result.scope !== logScope) return;
+    const box = $('#logBox');
+    box.textContent = result.text || '（暂无日志）';
+    box.scrollTop = box.scrollHeight;
+  } catch(e) {
+    if (sequence === logSequence) $('#logBox').textContent = '日志暂不可读';
+  }
+}
 // 守护操作进行中：轮询刷新不要覆盖按钮的禁用/转圈状态
 let daemonBusy = false;
 // HTML 转义（事件/路径等外部文本进 innerHTML 前一律过一道）
@@ -1697,6 +1724,7 @@ document.querySelectorAll('.nav-item').forEach(btn => {
     $('#page-' + btn.dataset.page).classList.add('active');
     $('.content').scrollTop = 0;
     if (btn.dataset.page === 'svc') loadSvc();
+    if (btn.dataset.page === 'status') loadLog();
   };
 });
 
@@ -2174,7 +2202,21 @@ $('#btnProxyRestore').onclick = async () => {
 };
 
 /* ---------- 状态刷新 ---------- */
-async function load(){
+let loadPromise = null, loadQueued = false;
+function load(){
+  if (loadPromise){
+    loadQueued = true;
+    return loadPromise;
+  }
+  loadPromise = (async () => {
+    do {
+      loadQueued = false;
+      await performLoad();
+    } while (loadQueued);
+  })().finally(() => { loadPromise = null; });
+  return loadPromise;
+}
+async function performLoad(){
   const sequence = ++loadSequence;
   let st;
   try { st = await api('/api/status'); }
@@ -2201,6 +2243,9 @@ async function load(){
   const netTxt = $('#stateText');
   netTxt.className = '';
   if (online === true){ netTxt.textContent = '已连接'; dot.classList.add('green'); netTxt.classList.add('ok'); }
+  else if (online === null && st.probe_pending){
+    netTxt.textContent = '正在检测…'; dot.classList.add('orange'); netTxt.classList.add('warn');
+  }
   else if (online === null){
     /* 探测无结论 ≠ 网络不可达：门户可达时如实说明，避免误报（issue #1） */
     netTxt.textContent = st.net_text || (st.portal ? '门户可达 · 探测无结论' : '不在校园网');
@@ -2209,7 +2254,7 @@ async function load(){
 
   $('#subtitle').textContent = '门户 ' + st.host + ' · 检测周期 ' + st.interval + ' 秒';
   const netMap = {true:['已认证','ok'], false:['未认证','err'],
-                  null:[(st.portal ? '待确认' : '不可达'),'warn']};
+                  null:[(st.probe_pending ? '检测中' : (st.portal ? '待确认' : '不可达')),'warn']};
   const nm = netMap[online] || ['—',''];
   const stNetEl = $('#stNet');
   stNetEl.textContent = nm[0];
@@ -2451,14 +2496,8 @@ async function load(){
     $('#inTimeout').value = c.timeout || '';
   }
 
-  // 日志
-  try{
-    const lg = await api('/api/log?n=200');
-    if (sequence !== renderedSequence) return;
-    const box = $('#logBox');
-    box.textContent = lg.text || '（暂无日志）';
-    box.scrollTop = box.scrollHeight;
-  }catch(e){}
+  if (document.querySelector('.nav-item.active')?.dataset.page === 'status')
+    loadLog();
 }
 
 function busy(on, btn, text){

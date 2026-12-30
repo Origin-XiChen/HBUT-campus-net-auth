@@ -235,6 +235,8 @@ public static class Program
         Run("服务页接口（未安装态）", ServiceUiTests.ServiceStatusIsNotInstalled);
         Run("服务页接口（组件缺失如实失败）", ServiceUiTests.ServiceActionsFailHonestly);
         Run("服务页接口（status 暴露 stats）", ServiceUiTests.StatusExposesStats);
+        Run("状态探测（慢门户不阻塞状态接口）", ServiceUiTests.SlowProbeDoesNotBlockStatus);
+        Run("日志（用户与服务分别读取）", ServiceUiTests.LogScopesAreSeparated);
 
         Run("服务态（VER 回执带 mode）", ServiceModeTests.VerReplyCarriesMode);
         Run("服务态（老回执兼容）", ServiceModeTests.OldVerReplyStillWorks);

@@ -16,7 +16,7 @@
 git status -sb                 # 工作区是否干净、与远端是否一致
 git log --oneline -8           # 最近提交
 gh release list                # 最新 Release（gh 可能不在 PATH，见 §4）
-dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 107 项，应全绿）
+dotnet run --project csharp/tests/CampusNetAuth.Tests   # C# 自检（当前 109 项，应全绿）
 node tools/check-ui.mjs && node tools/privacy-guard.mjs # 前端 + 隐私门禁
 node --test tools/ui-behavior.test.mjs tools/privacy-guard.test.mjs
 ```
@@ -156,7 +156,7 @@ node --test tools/ui-behavior.test.mjs tools/privacy-guard.test.mjs
 - **隐私守卫**：`tools/privacy-guard.mjs` 扫描全部 tracked 文本，拒绝真实账号/MAC、本机用户
   路径、邮箱、token/私钥；新增示例数据必须用合成值并同步脚本里的 allowlist。失败信息只报
   文件与类别、不回显原值，避免 CI 日志二次泄露。守卫自身有测试：`node --test tools/privacy-guard.test.mjs`。
-- **覆盖现状（C# 自检 107 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
+- **覆盖现状（C# 自检 109 项）**：门禁类已补齐——更新资产 URL 白名单与大小/SHA256/PE
   版本/产品名校验、本地 API 的 token + 回环 Host 鉴权、门户发现（重定向优先 / 跨主机拒绝 /
   备用路径 / 无登录页返回 null）、凭据提交门槛、公钥 pinning 四个分支、代理守卫决策矩阵、
   守护 `VER` 回执解析、**按 pid 强杀的归属校验**（含真子进程验证）、退避公式与可打断等待，
@@ -272,7 +272,7 @@ CampusNetAuth.exe test                # 自检（离线协议自测）
 > 版本号以 C# `csharp/src/CampusNetAuth.App/CampusNetAuth.App.csproj` 的 `<Version>` 为准
 > （`Setup.csproj` 必须同步），本表只做摘要。
 
-**当前开发线**：`main`（C# 主线），`AppInfo.Version = 1.3.3`；已发布 **V1.3.3**（最新）。
+**当前开发线**：`main`（C# 主线），`AppInfo.Version = 1.3.4`；已发布 **V1.3.4**（最新）。
 历史版本 V0.6.x（Python，已归档到 `archive/python-0.6.4`）、V0.7.0 绿色过渡版、V1.0.0 正式版、V1.0.1 补丁版、
 V1.0.2 界面版（最后一个绿色包）、V1.0.3 交互版（首个仅安装版）、
 V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体验版（线路测速选择）。
@@ -314,6 +314,7 @@ V1.0.4 增量更新版（应用内更新优先下载 delta）、V1.0.5 更新体
 | V1.3.1 | 2026-12-14 | 已发布 | 日志/通知区分登录前与登录后 |
 | V1.3.2 | 2026-12-14 | 已发布 | 认证成功提示拆 `auth_ok`（父）+ `auth_ok_service` + `auth_ok_user` |
 | V1.3.3 | 2026-12-22 | 已发布 | **配置与服务同步版**：轮询保留未知字段并加表单草稿保护；配置写改读改写串行化（跨进程锁 + 失败拒绝覆盖）、账号与凭据成对更新可回滚、保存失败不覆盖旧配置；`service sync` 由安装账号提权同步服务配置/机器凭据并核对修订；手动下线静默由服务确认（自定义 SCM 控制码）；服务认证成功提醒改为打开界面补发本次开机最近一条；更新失败可恢复、任务结果区分 error/no_update/restarting/applied；服务生命周期等待状态与 STOP_PENDING 处理、状态与统计修复；新增离线回归测试（107 项）、UI 行为测试 |
+| V1.3.4 | 2026-12-30 | 已发布 | **状态与日志体验版**：状态探测后台化并合并并发请求（`probe_pending`，等待时保留上一状态并标「正在检测…/检测中」，慢门户不再拖慢 `/api/status`）；「状态与日志」页按来源切换查看「用户守护」/「开机服务」日志（`/api/log?scope=user\|service`，其他页面不再轮询日志）；`Daemon.Stale` 复用运行态查询；新增离线回归测试（109 项）与页面行为测试（8 项） |
 
 ## 10. 已知残留与下一版候选
 
